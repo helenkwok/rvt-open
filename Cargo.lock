@@ -146,8 +146,8 @@ checksum = "330a5ed07fa54e4702c9d6c4174f74427fc0ef6e214bbd677ae50a5099946470"
 
 [[package]]
 name = "arrow-array"
-version = "60.1.0"
-source = "git+https://github.com/helenkwok/arrow-rs?rev=fa03ba60d29e3822d3870a5e042e8dec09d3b486#fa03ba60d29e3822d3870a5e042e8dec09d3b486"
+version = "60.2.0"
+source = "git+https://github.com/helenkwok/arrow-rs?rev=f43be744834543839b7ecb92ef68b5e361dffe8c#f43be744834543839b7ecb92ef68b5e361dffe8c"
 dependencies = [
  "ahash",
  "arrow-buffer",
@@ -163,8 +163,8 @@ dependencies = [
 
 [[package]]
 name = "arrow-buffer"
-version = "60.1.0"
-source = "git+https://github.com/helenkwok/arrow-rs?rev=fa03ba60d29e3822d3870a5e042e8dec09d3b486#fa03ba60d29e3822d3870a5e042e8dec09d3b486"
+version = "60.2.0"
+source = "git+https://github.com/helenkwok/arrow-rs?rev=f43be744834543839b7ecb92ef68b5e361dffe8c#f43be744834543839b7ecb92ef68b5e361dffe8c"
 dependencies = [
  "bytes",
  "half",
@@ -174,8 +174,8 @@ dependencies = [
 
 [[package]]
 name = "arrow-cmp"
-version = "60.1.0"
-source = "git+https://github.com/helenkwok/arrow-rs?rev=fa03ba60d29e3822d3870a5e042e8dec09d3b486#fa03ba60d29e3822d3870a5e042e8dec09d3b486"
+version = "60.2.0"
+source = "git+https://github.com/helenkwok/arrow-rs?rev=f43be744834543839b7ecb92ef68b5e361dffe8c#f43be744834543839b7ecb92ef68b5e361dffe8c"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -184,8 +184,8 @@ dependencies = [
 
 [[package]]
 name = "arrow-data"
-version = "60.1.0"
-source = "git+https://github.com/helenkwok/arrow-rs?rev=fa03ba60d29e3822d3870a5e042e8dec09d3b486#fa03ba60d29e3822d3870a5e042e8dec09d3b486"
+version = "60.2.0"
+source = "git+https://github.com/helenkwok/arrow-rs?rev=f43be744834543839b7ecb92ef68b5e361dffe8c#f43be744834543839b7ecb92ef68b5e361dffe8c"
 dependencies = [
  "arrow-buffer",
  "arrow-schema",
@@ -196,8 +196,8 @@ dependencies = [
 
 [[package]]
 name = "arrow-ipc"
-version = "60.1.0"
-source = "git+https://github.com/helenkwok/arrow-rs?rev=fa03ba60d29e3822d3870a5e042e8dec09d3b486#fa03ba60d29e3822d3870a5e042e8dec09d3b486"
+version = "60.2.0"
+source = "git+https://github.com/helenkwok/arrow-rs?rev=f43be744834543839b7ecb92ef68b5e361dffe8c#f43be744834543839b7ecb92ef68b5e361dffe8c"
 dependencies = [
  "arrow-array",
  "arrow-buffer",
@@ -209,13 +209,13 @@ dependencies = [
 
 [[package]]
 name = "arrow-schema"
-version = "60.1.0"
-source = "git+https://github.com/helenkwok/arrow-rs?rev=fa03ba60d29e3822d3870a5e042e8dec09d3b486#fa03ba60d29e3822d3870a5e042e8dec09d3b486"
+version = "60.2.0"
+source = "git+https://github.com/helenkwok/arrow-rs?rev=f43be744834543839b7ecb92ef68b5e361dffe8c#f43be744834543839b7ecb92ef68b5e361dffe8c"
 
 [[package]]
 name = "arrow-select"
-version = "60.1.0"
-source = "git+https://github.com/helenkwok/arrow-rs?rev=fa03ba60d29e3822d3870a5e042e8dec09d3b486#fa03ba60d29e3822d3870a5e042e8dec09d3b486"
+version = "60.2.0"
+source = "git+https://github.com/helenkwok/arrow-rs?rev=f43be744834543839b7ecb92ef68b5e361dffe8c#f43be744834543839b7ecb92ef68b5e361dffe8c"
 dependencies = [
  "ahash",
  "arrow-array",
@@ -1240,8 +1240,8 @@ dependencies = [
 
 [[package]]
 name = "parquet"
-version = "60.1.0"
-source = "git+https://github.com/helenkwok/arrow-rs?rev=fa03ba60d29e3822d3870a5e042e8dec09d3b486#fa03ba60d29e3822d3870a5e042e8dec09d3b486"
+version = "60.2.0"
+source = "git+https://github.com/helenkwok/arrow-rs?rev=f43be744834543839b7ecb92ef68b5e361dffe8c#f43be744834543839b7ecb92ef68b5e361dffe8c"
 dependencies = [
  "ahash",
  "arrow-array",
