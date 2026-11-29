@@ -13,7 +13,8 @@ is within 10 per cent of the area of Revit's see-through styled faces (IfcOpenSh
 per style), and row 2, per element Revit draws opaque only, whether the GLB draws none
 of it see-through. Row 3 asks whether each see-through part's material on an element drawn both
 ways is a style name Revit's export gives that element, and row 4 whether all of such an
-element's nodes carry its one identity (entity index and class), which a viewer picks by.
+element's nodes carry its one identity (entity index and class), which a viewer picks by, and no
+other element's nodes carry it.
 
 Usage:
 
@@ -157,17 +158,21 @@ def surface_styles(styled):
 
 def items_of(representation, seen):
     for item in representation.Items or []:
-        if item.id() in seen:
-            continue
-        seen.add(item.id())
-        yield item
-        if item.is_a("IfcMappedItem"):
-            yield from items_of(item.MappingSource.MappedRepresentation, seen)
-        if item.is_a("IfcBooleanResult"):
-            for operand in (item.FirstOperand, item.SecondOperand):
-                if operand is not None and operand.id() not in seen:
-                    seen.add(operand.id())
-                    yield operand
+        yield from walk(item, seen)
+
+
+def walk(item, seen):
+    """An item, then what it draws through: a mapped item's representation, and a Boolean
+    result's operands, which may be Boolean results themselves."""
+    if item is None or item.id() in seen:
+        return
+    seen.add(item.id())
+    yield item
+    if item.is_a("IfcMappedItem"):
+        yield from items_of(item.MappingSource.MappedRepresentation, seen)
+    if item.is_a("IfcBooleanResult"):
+        for operand in (item.FirstOperand, item.SecondOperand):
+            yield from walk(operand, seen)
 
 
 def main():
@@ -185,6 +190,8 @@ def main():
     category_drawn = collections.Counter()
     one_identity = collections.Counter()
     both = sum(1 for opaque, see_through in glb.values() if opaque > 0 and see_through > 0)
+    # How many elements (Tags) carry each identity: one shared by two is no element's own.
+    tags_with = collections.Counter(i for identities in node_identity.values() for i in identities)
     print(f"glb see-through: {both} elements drawn with both an opaque and a see-through part")
     for ifc_type, (nodes, primitives, materials) in sorted(by_class.items()):
         listed = ", ".join(f"{name} {n}" for name, n in sorted(materials.items()))
@@ -220,7 +227,7 @@ def main():
             if any(n.startswith("Category ") for n in opaque_names):
                 category_drawn[category] += 1
             identity = node_identity.get(tag, set())
-            if len(identity) == 1:
+            if len(identity) == 1 and tags_with[next(iter(identity))] == 1:
                 index, ifc_type = next(iter(identity))
                 if isinstance(index, int) and (ifc_type or "").upper() == product.is_a().upper():
                     one_identity[category] += 1
