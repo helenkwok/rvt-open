@@ -7,9 +7,10 @@ see-through where its material's `alphaMode` is `BLEND`; only triangle primitive
 feature-edge lines are left out). Per element Revit's export draws with both a see-through and
 an opaque surface style (a shading `Transparency` above 0, mapped items followed), row 1 asks
 whether the GLB's see-through area (the summed area of its see-through triangles, square feet:
-element nodes are in feet; a triangle drawn again on the back is counted once, by its corners'
-positions) is within 10 per cent of the area of Revit's see-through styled faces (IfcOpenShell's
-triangles per style), and row 2, per element Revit draws opaque only, whether the GLB draws none
+each node's own matrix applied, so element nodes are in model feet, and the root's feet-to-metres
+matrix is left out; a triangle drawn again on the back is counted once, by its corners' positions)
+is within 10 per cent of the area of Revit's see-through styled faces (IfcOpenShell's triangles
+per style), and row 2, per element Revit draws opaque only, whether the GLB draws none
 of it see-through. Row 3 asks whether each see-through part's material on an element drawn both
 ways is a style name Revit's export gives that element, and row 4 whether all of such an
 element's nodes carry its one identity (entity index and class), which a viewer picks by.
@@ -19,7 +20,8 @@ Usage:
     python3 tools/re/glb_see_through_vs_ifc.py <model.glb> <revit-export.ifc>
 
 An instanced node (`EXT_mesh_gpu_instancing`) counts its mesh once for each instance its extras
-list, by that instance's ElementId.
+list, by that instance's ElementId; its instances are only moved and turned, so each draws the
+mesh's area.
 Needs IfcOpenShell (the version tools/ci/requirements-ifc.txt pins).
 """
 
@@ -97,10 +99,17 @@ def glb_parts(path):
         for tag, identity in owners:
             out.setdefault(tag, [0.0, 0.0])
             node_identity[tag].add(identity)
+        # The node's matrix (column-major) scales a shared mesh, such as the unit cube of a
+        # rectangular extrusion, to the element: area is measured after it.
+        m = node.get("matrix") or [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
         for primitive in doc["meshes"][node["mesh"]]["primitives"]:
             if primitive.get("mode", 4) != 4:
                 continue
-            p = read(primitive["attributes"]["POSITION"], 3)
+            local = read(primitive["attributes"]["POSITION"], 3)
+            p = []
+            for k in range(0, len(local), 3):
+                x, y, z = local[k:k + 3]
+                p.extend(m[i] * x + m[4 + i] * y + m[8 + i] * z + m[12 + i] for i in range(3))
             idx = read(primitive["indices"], 1)
             area = 0.0
             # rvt-gltf draws a face set two-sided, each triangle again wound the other
@@ -203,7 +212,7 @@ def main():
             for item in items_of(representation, seen):
                 kinds.update(transparency(style) > 0 for style in styles_of.get(item.id(), []))
                 style_names.update(style.Name for style in styles_of.get(item.id(), []) if style.Name)
-        drawn = {n for n in node_materials.get(tag, ()) if not n.startswith(("Category ", "Layer "))}
+        drawn = set(node_materials.get(tag, ()))
         if glb[tag][0] > 0 and glb[tag][1] > 0:
             split[category] += 1
             opaque_names = opaque_materials.get(tag, ())
