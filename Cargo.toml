@@ -140,10 +140,10 @@ rusqlite = { version = "=0.43.0", default-features = false, features = ["bundled
 
 # The element table as a Parquet file (Apache-2.0, `arrow` only: no
 # compression codecs, no async). Pure Rust, in both browser builds.
-parquet = { version = "=60.1.0", default-features = false, features = ["arrow"] }
-arrow-array = { version = "=60.1.0", default-features = false }
-arrow-buffer = { version = "=60.1.0", default-features = false }
-arrow-schema = { version = "=60.1.0", default-features = false }
+parquet = { version = "=60.2.0", default-features = false, features = ["arrow"] }
+arrow-array = { version = "=60.2.0", default-features = false }
+arrow-buffer = { version = "=60.2.0", default-features = false }
+arrow-schema = { version = "=60.2.0", default-features = false }
 # DWG/DXF reading and writing (feature `dwg`).
 rvt-dwg = { path = "rvt-dwg", version = "=0.1.0", default-features = false, optional = true }
 
@@ -318,17 +318,17 @@ rustdoc-args = ["--cfg", "docsrs"]
 name = "integration"
 path = "tests/integration/main.rs"
 
-# Arrow 60.1.0 does not compile for the 64-bit browser build: arrow-buffer has
+# Arrow 60.2.0 does not compile for the 64-bit browser build: arrow-buffer has
 # no buffer alignment for wasm64, and arrow-array and parquet ask for runtime
 # hash seeds there, which getrandom 0.3 cannot give on wasm64. Until the fix is
-# released, take 60.1.0 plus those changes (wasm64 treated as wasm32) from
+# released, take 60.2.0 plus those changes (wasm64 treated as wasm32) from
 # this commit.
 [patch.crates-io]
-arrow-array = { git = "https://github.com/helenkwok/arrow-rs", rev = "fa03ba60d29e3822d3870a5e042e8dec09d3b486" }
-arrow-buffer = { git = "https://github.com/helenkwok/arrow-rs", rev = "fa03ba60d29e3822d3870a5e042e8dec09d3b486" }
-arrow-cmp = { git = "https://github.com/helenkwok/arrow-rs", rev = "fa03ba60d29e3822d3870a5e042e8dec09d3b486" }
-arrow-data = { git = "https://github.com/helenkwok/arrow-rs", rev = "fa03ba60d29e3822d3870a5e042e8dec09d3b486" }
-arrow-ipc = { git = "https://github.com/helenkwok/arrow-rs", rev = "fa03ba60d29e3822d3870a5e042e8dec09d3b486" }
-arrow-schema = { git = "https://github.com/helenkwok/arrow-rs", rev = "fa03ba60d29e3822d3870a5e042e8dec09d3b486" }
-arrow-select = { git = "https://github.com/helenkwok/arrow-rs", rev = "fa03ba60d29e3822d3870a5e042e8dec09d3b486" }
-parquet = { git = "https://github.com/helenkwok/arrow-rs", rev = "fa03ba60d29e3822d3870a5e042e8dec09d3b486" }
+arrow-array = { git = "https://github.com/helenkwok/arrow-rs", rev = "f43be744834543839b7ecb92ef68b5e361dffe8c" }
+arrow-buffer = { git = "https://github.com/helenkwok/arrow-rs", rev = "f43be744834543839b7ecb92ef68b5e361dffe8c" }
+arrow-cmp = { git = "https://github.com/helenkwok/arrow-rs", rev = "f43be744834543839b7ecb92ef68b5e361dffe8c" }
+arrow-data = { git = "https://github.com/helenkwok/arrow-rs", rev = "f43be744834543839b7ecb92ef68b5e361dffe8c" }
+arrow-ipc = { git = "https://github.com/helenkwok/arrow-rs", rev = "f43be744834543839b7ecb92ef68b5e361dffe8c" }
+arrow-schema = { git = "https://github.com/helenkwok/arrow-rs", rev = "f43be744834543839b7ecb92ef68b5e361dffe8c" }
+arrow-select = { git = "https://github.com/helenkwok/arrow-rs", rev = "f43be744834543839b7ecb92ef68b5e361dffe8c" }
+parquet = { git = "https://github.com/helenkwok/arrow-rs", rev = "f43be744834543839b7ecb92ef68b5e361dffe8c" }
