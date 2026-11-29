@@ -157,22 +157,20 @@ def surface_styles(styled):
 
 
 def items_of(representation, seen):
-    for item in representation.Items or []:
-        yield from walk(item, seen)
-
-
-def walk(item, seen):
-    """An item, then what it draws through: a mapped item's representation, and a Boolean
-    result's operands, which may be Boolean results themselves."""
-    if item is None or item.id() in seen:
-        return
-    seen.add(item.id())
-    yield item
-    if item.is_a("IfcMappedItem"):
-        yield from items_of(item.MappingSource.MappedRepresentation, seen)
-    if item.is_a("IfcBooleanResult"):
-        for operand in (item.FirstOperand, item.SecondOperand):
-            yield from walk(operand, seen)
+    """Each item, then what it draws through: a mapped item's representation, and a Boolean
+    result's operands, which may be Boolean results themselves. A stack, not recursion, so a
+    deep chain cannot exhaust Python's recursion limit."""
+    stack = list(reversed(representation.Items or []))
+    while stack:
+        item = stack.pop()
+        if item is None or item.id() in seen:
+            continue
+        seen.add(item.id())
+        yield item
+        if item.is_a("IfcMappedItem"):
+            stack.extend(reversed(item.MappingSource.MappedRepresentation.Items or []))
+        if item.is_a("IfcBooleanResult"):
+            stack.extend((item.SecondOperand, item.FirstOperand))
 
 
 def main():
@@ -190,8 +188,11 @@ def main():
     category_drawn = collections.Counter()
     one_identity = collections.Counter()
     both = sum(1 for opaque, see_through in glb.values() if opaque > 0 and see_through > 0)
-    # How many elements (Tags) carry each identity: one shared by two is no element's own.
-    tags_with = collections.Counter(i for identities in node_identity.values() for i in identities)
+    # How many elements (Tags) carry each entity index, which the viewer picks by alone: one
+    # shared by two is no element's own.
+    tags_with = collections.Counter(
+        index for identities in node_identity.values() for index in {i for i, _ in identities}
+    )
     print(f"glb see-through: {both} elements drawn with both an opaque and a see-through part")
     for ifc_type, (nodes, primitives, materials) in sorted(by_class.items()):
         listed = ", ".join(f"{name} {n}" for name, n in sorted(materials.items()))
@@ -227,9 +228,9 @@ def main():
             if any(n.startswith("Category ") for n in opaque_names):
                 category_drawn[category] += 1
             identity = node_identity.get(tag, set())
-            if len(identity) == 1 and tags_with[next(iter(identity))] == 1:
+            if len(identity) == 1:
                 index, ifc_type = next(iter(identity))
-                if isinstance(index, int) and (ifc_type or "").upper() == product.is_a().upper():
+                if tags_with[index] == 1 and isinstance(index, int) and (ifc_type or "").upper() == product.is_a().upper():
                     one_identity[category] += 1
             for name in drawn:
                 part_names[category] += 1
