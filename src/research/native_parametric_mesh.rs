@@ -40,6 +40,12 @@ pub(crate) struct FaceGrid {
     pub chord_edges: std::collections::BTreeSet<usize>,
     /// Each span between two saved points of those edges, in the surface's parameters.
     pub chords: Vec<[[f64; 2]; 2]>,
+    /// The chord edges whose plane keeps one saved end where this surface of revolution
+    /// leaves it (`saved_plane_anchor`), with that end's sample index.
+    pub anchored_edges: std::collections::BTreeMap<usize, usize>,
+    /// Those ends, keyed by their point in this face's parameters (`uv_key`): both faces
+    /// draw the plane's saved point there.
+    pub plane_anchors: PlaneAnchors,
     /// Points `[u, v]` a trimmed face's strip sides at that `u` hold besides its own: those
     /// its neighbours draw on the edges they share (`seam_group`).
     pub at_u_extra: Vec<[f64; 2]>,
@@ -80,19 +86,34 @@ pub(crate) fn left_handed_cone(surface: &ParametricSurface) -> bool {
 /// A span between two saved points, in a surface's parameters.
 pub(crate) type Chord = [[f64; 2]; 2];
 
-/// The edges that are chords and their spans.
-type ChordSpans = (std::collections::BTreeSet<usize>, Vec<Chord>);
+/// Plane points a surface of revolution draws in place of its own, keyed by `uv_key`.
+pub(crate) type PlaneAnchors = std::collections::BTreeMap<[i64; 2], [f64; 3]>;
+
+/// A point in a surface's parameters, rounded to compare as a key.
+pub(crate) fn uv_key(p: [f64; 2]) -> [i64; 2] {
+    p.map(|x| (x * 1e9).round() as i64)
+}
+
+/// The edges that are chords, their spans, and the anchored ends among them.
+#[derive(Default)]
+struct ChordSpans {
+    edges: std::collections::BTreeSet<usize>,
+    chords: Vec<Chord>,
+    anchored_edges: std::collections::BTreeMap<usize, usize>,
+    plane_anchors: PlaneAnchors,
+}
 
 /// Points, triangles and beside each point the chord whose span it lies on.
 type StripMesh = (Vec<[f64; 2]>, Vec<[u32; 3]>, Vec<Option<Chord>>);
 
 /// The edges of every loop of face `fi` that cross both of the surface's parameters and
 /// have a plane for their other face, and their spans between saved points in `fi`'s
-/// parameters.
-fn chord_spans(g: &ObjectGraph, fi: usize) -> Result<ChordSpans> {
+/// parameters. On a surface of revolution, an edge whose one saved end leaves the plane
+/// (`saved_plane_anchor`) is anchored there to the plane's saved point.
+fn chord_spans(g: &ObjectGraph, fi: usize, surface: &ParametricSurface) -> Result<ChordSpans> {
     use crate::native_saved_mesh::pointer;
-    let mut edges = std::collections::BTreeSet::new();
-    let mut chords = Vec::new();
+    let mut spans = ChordSpans::default();
+    let revolution = matches!(surface, ParametricSurface::SurfRev { .. });
     let f = g.objects.get(fi).context("face index")?;
     let mut next_loop = pointer(g, fi, &f.fields["m_pFirstLoop"])?;
     let mut seen_loops = std::collections::BTreeSet::new();
@@ -134,14 +155,31 @@ fn chord_spans(g: &ObjectGraph, fi: usize) -> Result<ChordSpans> {
                 })
                 .is_some_and(|si| g.objects.get(si).is_some_and(|s| s.class_name == "Plane"));
             if other_is_plane && crate::native_saved_mesh::isoparametric_axis(&points).is_none() {
-                edges.insert(cur);
-                chords.extend(points.windows(2).map(|w| [w[0], w[1]]));
+                spans.edges.insert(cur);
+                spans.chords.extend(points.windows(2).map(|w| [w[0], w[1]]));
+                let anchor = if revolution {
+                    crate::native_saved_mesh::saved_plane_anchor(g, fi, cur, surface, &points)?
+                } else {
+                    None
+                };
+                if let Some(anchor) = anchor {
+                    let key = uv_key(anchor.uv);
+                    if let Some(other) = spans.plane_anchors.get(&key) {
+                        ensure!(
+                            distance(*other, anchor.position) < 1e-7,
+                            "competing shared plane anchors"
+                        );
+                    } else {
+                        spans.plane_anchors.insert(key, anchor.position);
+                    }
+                    spans.anchored_edges.insert(cur, anchor.sample);
+                }
             }
             cur = pointer(g, cur, &e.fields["m_next"][side])?.context("null trim next")?;
         }
         next_loop = pointer(g, li, &l.fields["m_nextLoop"])?;
     }
-    Ok((edges, chords))
+    Ok(spans)
 }
 
 /// How near a point on a chord must lie to an end of the chord, feet, to be that end: a
@@ -150,17 +188,20 @@ fn chord_spans(g: &ObjectGraph, fi: usize) -> Result<ChordSpans> {
 pub(crate) const CHORD_SNAP_FEET: f64 = 1e-6;
 
 /// The point at fraction `t` of the straight line between the surface's points at `a`
-/// and `b`: where a chord's span lays a vertex of either face. A point within
-/// `CHORD_SNAP_FEET` of either end is that end.
+/// and `b`: where a chord's span lays a vertex of either face. An end in `anchors` is the
+/// plane's saved point there. A point within `CHORD_SNAP_FEET` of either end is that end.
 pub(crate) fn chord_point(
     surface: &ParametricSurface,
+    anchors: &PlaneAnchors,
     a: [f64; 2],
     b: [f64; 2],
     t: f64,
 ) -> Result<[f64; 3]> {
     let e = surface.bounds();
-    let at =
-        |p: [f64; 2]| surface.evaluate(p[0].clamp(e[0][0], e[1][0]), p[1].clamp(e[0][1], e[1][1]));
+    let at = |p: [f64; 2]| match anchors.get(&uv_key(p)) {
+        Some(&anchor) => Ok(anchor),
+        None => surface.evaluate(p[0].clamp(e[0][0], e[1][0]), p[1].clamp(e[0][1], e[1][1])),
+    };
     let (from, to) = (at(a)?, at(b)?);
     let p: [f64; 3] = std::array::from_fn(|k| from[k] + t * (to[k] - from[k]));
     let far = |q: [f64; 3]| (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f64>().sqrt();
@@ -634,10 +675,10 @@ fn face_grid_impl(
         Some(crate::native_saved_mesh::face_loops_uv(g, fi)?)
     };
     // Only a trim that is not one rectangle has an edge across both parameters.
-    let (chord_edges, chords) = if loops.is_some() && keeps_saved_chords(&surface) {
-        chord_spans(g, fi)?
+    let spans = if loops.is_some() && keeps_saved_chords(&surface) {
+        chord_spans(g, fi, &surface)?
     } else {
-        Default::default()
+        ChordSpans::default()
     };
     Ok(FaceGrid {
         u: u_knots,
@@ -647,8 +688,10 @@ fn face_grid_impl(
         trim,
         bounds: [min, max],
         loops,
-        chord_edges,
-        chords,
+        chord_edges: spans.edges,
+        chords: spans.chords,
+        anchored_edges: spans.anchored_edges,
+        plane_anchors: spans.plane_anchors,
         at_u_extra,
     })
 }
@@ -1323,14 +1366,22 @@ fn tessellate_loops(
     let winding = surface_orient == orient;
     let mut vertices = Vec::with_capacity(uv.len());
     let mut normals = Vec::with_capacity(uv.len());
+    let mut anchored = std::collections::BTreeSet::new();
     for (p, tag) in uv.iter().zip(&tags) {
-        let mut v = grid.surface.evaluate(p[0], p[1])?;
+        let key = uv_key(*p);
+        let mut v = match grid.plane_anchors.get(&key) {
+            Some(&anchor) => {
+                anchored.insert(key);
+                anchor
+            }
+            None => grid.surface.evaluate(p[0], p[1])?,
+        };
         if let Some([a, b]) = tag {
             let d = [b[0] - a[0], b[1] - a[1]];
             let length = d[0] * d[0] + d[1] * d[1];
             let t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / length;
             if length > 0. && t > 0. && t < 1. {
-                v = chord_point(&grid.surface, *a, *b, t)?;
+                v = chord_point(&grid.surface, &grid.plane_anchors, *a, *b, t)?;
             }
         }
         vertices.push(v);
@@ -1342,6 +1393,10 @@ fn tessellate_loops(
         }
         normals.push(n);
     }
+    ensure!(
+        anchored.len() == grid.plane_anchors.len(),
+        "shared plane anchor misses mesh vertex"
+    );
     let mut triangles = Vec::with_capacity(tris.len());
     for t in tris {
         let [p, q, r] = t.map(|i| vertices[i as usize]);

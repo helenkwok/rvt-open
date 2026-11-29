@@ -214,6 +214,140 @@ fn retain_boundary_points(
     Ok(())
 }
 
+/// How far, feet, a surface of revolution's end of a shared edge may lie from the plane's
+/// saved point there and still be drawn at that point (`saved_plane_anchor`).
+const PLANE_ANCHOR_LIMIT: f64 = 3.9e-4;
+
+/// A saved end of an edge between a surface of revolution and a plane where the two meet
+/// only at the plane's point.
+pub(crate) struct SharedPlaneAnchor {
+    /// The end's index among the edge's samples.
+    pub sample: usize,
+    /// The end in the revolution's parameters.
+    pub uv: [f64; 2],
+    /// The plane's saved point there, in the model.
+    pub position: [f64; 3],
+}
+
+/// The end of edge `edge_index` that both faces draw at the plane's saved point, where
+/// `curved_face` (on `surface`, a surface of revolution, with the edge's samples
+/// `samples` in its parameters) meets a plane at every other saved point and leaves it
+/// at exactly one end, by less than `PLANE_ANCHOR_LIMIT` and off the plane. `None` when
+/// the other face is not a plane, or the samples part anywhere else.
+pub(crate) fn saved_plane_anchor(
+    g: &ObjectGraph,
+    curved_face: usize,
+    edge_index: usize,
+    surface: &crate::native_parametric_surface::ParametricSurface,
+    samples: &[[f64; 2]],
+) -> Result<Option<SharedPlaneAnchor>> {
+    if samples.len() < 3 {
+        return Ok(None);
+    }
+    let edge = &g.objects[edge_index];
+    let faces = edge.fields["m_pFace"]
+        .as_array()
+        .context("edge face pair")?;
+    ensure!(faces.len() == 2, "edge face pair length");
+    let curved_side = usize::from(pointer(g, edge_index, &faces[0])? != Some(curved_face));
+    ensure!(
+        pointer(g, edge_index, &faces[curved_side])? == Some(curved_face),
+        "edge does not belong to revolution"
+    );
+    let plane_side = 1 - curved_side;
+    let Some(plane_face) = pointer(g, edge_index, &faces[plane_side])? else {
+        return Ok(None);
+    };
+    let Some(plane_index) = pointer(g, plane_face, &g.objects[plane_face].fields["m_pSurf"])?
+    else {
+        return Ok(None);
+    };
+    let plane = &g.objects[plane_index];
+    if plane.class_name != "Plane" {
+        return Ok(None);
+    }
+    let origin = point::<3>(&plane.fields["m_origin"])?;
+    let x = point::<3>(&plane.fields["m_xVec"])?;
+    let y = point::<3>(&plane.fields["m_yVec"])?;
+    let normal = [
+        x[1] * y[2] - x[2] * y[1],
+        x[2] * y[0] - x[0] * y[2],
+        x[0] * y[1] - x[1] * y[0],
+    ];
+    let length = normal.iter().map(|v| v * v).sum::<f64>().sqrt();
+    ensure!(
+        length.is_finite() && length > 1e-12,
+        "singular shared plane basis"
+    );
+    let normal = normal.map(|v| v / length);
+    let ends = edge.fields["m_firstAndLastEdgePnts"]
+        .as_array()
+        .context("edge endpoints")?;
+    ensure!(ends.len() == 2, "edge endpoint count");
+    let inner = edge.fields["m_interiorEdgePnts"]
+        .as_array()
+        .context("edge interior samples")?;
+    ensure!(
+        inner.len() + 2 == samples.len(),
+        "shared edge sample count mismatch"
+    );
+    let saved = std::iter::once(&ends[0])
+        .chain(inner)
+        .chain(std::iter::once(&ends[1]));
+    let mut planar = Vec::with_capacity(samples.len());
+    let mut curved = Vec::with_capacity(samples.len());
+    for (p, &uv) in saved.zip(samples) {
+        let plane_uv = point::<2>(&p["uv"][plane_side])?;
+        planar.push(std::array::from_fn(|k| {
+            origin[k] + plane_uv[0] * x[k] + plane_uv[1] * y[k]
+        }));
+        curved.push(surface.evaluate(uv[0], uv[1])?);
+    }
+    Ok(
+        single_saved_plane_endpoint(&curved, &planar, normal, PLANE_ANCHOR_LIMIT).map(|sample| {
+            SharedPlaneAnchor {
+                sample,
+                uv: samples[sample],
+                position: planar[sample],
+            }
+        }),
+    )
+}
+
+/// The one end at which `curved` and `planar` (paired samples) part, by less than
+/// `max_gap` and off the plane with unit `normal`; `None` if they part nowhere, at an
+/// interior sample, at both ends, or too far.
+fn single_saved_plane_endpoint(
+    curved: &[[f64; 3]],
+    planar: &[[f64; 3]],
+    normal: [f64; 3],
+    max_gap: f64,
+) -> Option<usize> {
+    if curved.len() != planar.len() || curved.len() < 3 || !max_gap.is_finite() || max_gap <= 1e-7 {
+        return None;
+    }
+    let mut chosen = None;
+    for (i, (&a, &b)) in curved.iter().zip(planar).enumerate() {
+        let d = crate::vector_math::distance(a, b);
+        if !d.is_finite() {
+            return None;
+        }
+        if d <= 1e-7 {
+            continue;
+        }
+        let normal_gap = (0..3).map(|k| (a[k] - b[k]) * normal[k]).sum::<f64>().abs();
+        if chosen.is_some()
+            || (i != 0 && i + 1 != curved.len())
+            || d >= max_gap
+            || normal_gap <= 1e-7
+        {
+            return None;
+        }
+        chosen = Some(i);
+    }
+    chosen
+}
+
 // Refine a particular shared edge in its curved surface's parameter domain.
 // The planar side is reconstructed from the same evaluated 3D positions, not
 // from interpolation along the old polygon's chords.
@@ -248,7 +382,11 @@ fn refined_plane_edge(
     let mut chord_breaks: Option<(
         Vec<f64>,
         crate::native_parametric_surface::ParametricSurface,
+        crate::native_parametric_mesh::PlaneAnchors,
     )> = None;
+    // The sample, an end, where a surface of revolution meets this plane only at the
+    // plane's saved point (`saved_plane_anchor`): the plane keeps its point there.
+    let mut shared_end = None;
     // The `u` values a trimmed curved neighbour's strips are cut at, where it has loops.
     let mut strip_u: Option<Vec<f64>> = None;
     let (u_values, v_values, evaluate): (Vec<f64>, Vec<f64>, SurfaceEval) = if kind == "CylSurf" {
@@ -309,9 +447,11 @@ fn refined_plane_edge(
             .as_ref()
             .map(|loops| crate::native_parametric_mesh::strip_breaks(loops, &grid.u));
         if grid.chord_edges.contains(&edge_index) {
+            shared_end = grid.anchored_edges.get(&edge_index).copied();
             chord_breaks = Some((
                 strip_u.clone().context("chord edge without loops")?,
                 grid.surface.clone(),
+                grid.plane_anchors.clone(),
             ));
         }
         // A trimmed face's strip sides hold the equal steps of `v` and the saved points,
@@ -388,19 +528,30 @@ fn refined_plane_edge(
         samples.len() == original.len(),
         "shared edge sample count mismatch"
     );
-    for (uv, expected) in samples.iter().zip(&original) {
+    for (i, (uv, expected)) in samples.iter().zip(&original).enumerate() {
+        if shared_end == Some(i) {
+            continue;
+        }
         ensure!(
             close(project(*uv)?, *expected),
             "shared edge surface samples disagree"
         );
     }
+    // A sample's point on the plane: the plane's own at the shared end.
+    let on_plane = |i: usize| -> Result<[f64; 2]> {
+        if shared_end == Some(i) {
+            Ok(original[i])
+        } else {
+            project(samples[i])
+        }
+    };
     let Some(axis) = axis else {
         // The edge's saved points, and a point on each span between them wherever the
         // curved face's strips cross it.
-        let (breaks, surface) = chord_breaks.context("chord breaks")?;
+        let (breaks, surface, anchors) = chord_breaks.context("chord breaks")?;
         let mut out: Vec<[f64; 2]> = Vec::new();
         for (i, a) in samples.iter().enumerate() {
-            out.push(project(*a)?);
+            out.push(on_plane(i)?);
             let Some(b) = samples.get(i + 1) else {
                 continue;
             };
@@ -430,11 +581,11 @@ fn refined_plane_edge(
             if a[0] > b[0] {
                 inside.reverse();
             }
-            let (first, last) = (project(*a)?, project(*b)?);
+            let (first, last) = (on_plane(i)?, on_plane(i + 1)?);
             for u in inside {
                 let t = (u - a[0]) / (b[0] - a[0]);
                 let p = project_point(crate::native_parametric_mesh::chord_point(
-                    &surface, *a, *b, t,
+                    &surface, &anchors, *a, *b, t,
                 )?)?;
                 // a point that is an end of the span (`CHORD_SNAP_FEET`) is the end's
                 let same = |q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-9;
