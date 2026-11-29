@@ -124,6 +124,15 @@ pub(crate) fn attach(model: &mut IfcModel) -> Report {
         if let Some(display) = model.display_bodies.remove(&ramp) {
             model.display_bodies.insert(flight_index, display);
         }
+        // A material constituent set names its elements by entity, as the
+        // material the flight took above is the body's.
+        for set in &mut model.material_constituent_sets {
+            for element in &mut set.elements {
+                if *element == ramp {
+                    *element = flight_index;
+                }
+            }
+        }
         model.global_ids.elements.insert(
             flight_index,
             crate::revit_global_ids::hashed_global_id(&format!("{ramp_global_id}{FLIGHT_KEY}")),

@@ -668,6 +668,7 @@ impl IfcxGraph {
                     "wallLocationLine",
                     "layerSetUsage",
                     "mapTarget",
+                    "containerRamp",
                 ],
             );
             let kind = obj
@@ -704,6 +705,9 @@ impl IfcxGraph {
             }
             if let Some(v) = self.ifc4(p, "layerSetUsage") {
                 model.material_layer_usages.insert(i, de(v.clone()));
+            }
+            if self.ifc4(p, "containerRamp").and_then(Value::as_bool) == Some(true) {
+                model.container_ramps.insert(i);
             }
         }
         for (i, p) in self.order.storeys.iter().enumerate() {
@@ -1749,6 +1753,9 @@ impl Builder {
             }
             if let Some(u) = model.material_layer_usages.get(&i) {
                 self.attr4(&p, "layerSetUsage", json!(u));
+            }
+            if model.container_ramps.contains(&i) {
+                self.attr4(&p, "containerRamp", json!(true));
             }
         }
         for (i, s) in model.building_storeys.iter().enumerate() {

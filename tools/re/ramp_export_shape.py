@@ -46,6 +46,7 @@ def main():
         if len(parts) > 3 and parts[0] == "ramp" and parts[2] == "run":
             runs[parts[1]].append(" ".join(parts[3:]))
     model = ifcopenshell.open(args[1])
+    printed = set()
     for ramp in model.by_type("IfcRamp"):
         parts = [p for rel in ramp.IsDecomposedBy or [] for p in rel.RelatedObjects]
         kinds = collections.Counter(p.is_a() for p in parts)
@@ -57,11 +58,12 @@ def main():
         for part in parts:
             if part.is_a("IfcRailing"):
                 continue
+            printed.add(part.id())
             print(f"ramp shape:   part {part.is_a()} tag={part.Tag} guid={part.GlobalId}"
                   f" type={getattr(part, 'PredefinedType', None)} name={part.Name!r} {body(part)} psets {sets(part)}")
     for flight in model.by_type("IfcRampFlight"):
-        if not flight.Decomposes:
-            print(f"ramp shape: IfcRampFlight with no ramp tag={flight.Tag} guid={flight.GlobalId} {body(flight)}")
+        if flight.id() not in printed:
+            print(f"ramp shape: IfcRampFlight not a part of a ramp tag={flight.Tag} guid={flight.GlobalId} {body(flight)}")
     return 0
 
 
