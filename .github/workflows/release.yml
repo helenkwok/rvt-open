@@ -37,7 +37,7 @@ jobs:
       # A failed prebuilt download is built from crates.io instead.
       - id: tools1
         continue-on-error: true
-        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with: { tool: cargo-cyclonedx@0.5.9 }
       - if: steps.tools1.outcome == 'failure'
         shell: bash
@@ -72,7 +72,7 @@ jobs:
       # A failed prebuilt download is built from crates.io instead.
       - id: tools2
         continue-on-error: true
-        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with: { tool: "wasm-bindgen@${{ env.WB }},cargo-cyclonedx@0.5.9" }
       - if: steps.tools2.outcome == 'failure'
         shell: bash
