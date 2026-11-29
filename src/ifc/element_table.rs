@@ -217,10 +217,16 @@ pub fn element_rows(model: &IfcModel, quantities: &[ElementQuantities]) -> Vec<E
     let measured: BTreeMap<usize, &ElementQuantities> =
         quantities.iter().map(|q| (q.index, q)).collect();
     let mut rows = Vec::new();
-    // A roof's slabs are listed as the roof.
+    // A roof's slabs are listed as the roof, and a container ramp's flight
+    // as the ramp, with the flight's measured body.
     let roof_slabs = super::roof_slab_wholes(model);
+    let flights = super::ramp_flights::flight_wholes(model);
+    let flight_of: BTreeMap<usize, usize> = flights
+        .iter()
+        .map(|(&flight, &ramp)| (ramp, flight))
+        .collect();
     for (i, entity) in model.entities.iter().enumerate() {
-        if roof_slabs.contains_key(&i) {
+        if roof_slabs.contains_key(&i) || flights.contains_key(&i) {
             continue;
         }
         let IfcEntity::BuildingElement {
@@ -252,7 +258,10 @@ pub fn element_rows(model: &IfcModel, quantities: &[ElementQuantities]) -> Vec<E
             .or_else(|| text_in(&type_sets, None, "Type Name"));
 
         // Revit's own parameters first, then the measured body.
-        let q = measured.get(&i).copied();
+        let q = measured
+            .get(&i)
+            .or_else(|| flight_of.get(&i).and_then(|flight| measured.get(flight)))
+            .copied();
         let pick = |name: &str, fallback: Option<f64>| -> (Option<f64>, Option<&'static str>) {
             let (v, from) = match measure_in(&own, name) {
                 Some(v) => (Some(v), "parameter"),
@@ -459,11 +468,15 @@ pub fn rows_jsonl(rows: &[ElementRow]) -> String {
 }
 
 /// How many elements of each Revit category (its IFC class where it has
-/// none) `model` holds.
+/// none) `model` holds; a container ramp's flight is its ramp, counted once.
 pub fn count_by_category(model: &IfcModel) -> BTreeMap<String, usize> {
     let categories = categories(model);
+    let flights = super::ramp_flights::flight_wholes(model);
     let mut out = BTreeMap::new();
     for (i, e) in model.entities.iter().enumerate() {
+        if flights.contains_key(&i) {
+            continue;
+        }
         if let IfcEntity::BuildingElement { ifc_type, .. } = e {
             let key = categories
                 .get(&i)

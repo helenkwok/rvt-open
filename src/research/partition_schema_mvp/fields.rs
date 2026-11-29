@@ -587,6 +587,11 @@ pub(super) fn native_door_window_maps(
 /// belongs to.
 pub const AGGREGATE_WHOLE_FIELD: &str = "m_aggregate_whole";
 
+/// Field set on a ramp Revit's export writes as a container: an `IfcRamp` with
+/// no body of its own and one `IfcRampFlight` that carries it
+/// ([`crate::native_stairs::RailingRecords::container_ramps`]).
+pub const RAMP_CONTAINER_FIELD: &str = "m_ramp_container";
+
 /// Classes that aggregate parts instead of carrying a body of their own.
 pub const AGGREGATE_WHOLE_CLASSES: &[&str] = &["Stair", CURTAIN_WALL_CLASS];
 
