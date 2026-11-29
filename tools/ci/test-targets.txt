@@ -151,6 +151,7 @@ real      shaft_sketch_loops
 real      samples
 real      saved_mesh_budget
 real      saved_mesh_limits
+real      saved_shared_plane_boundary skip=synthetic_plane_and_revolution_share_trim_subdivision
 real      saved_symbol_refusal
 real      scan_limits
 real      revit_property_sets
