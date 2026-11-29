@@ -579,6 +579,19 @@ pub fn refine_with_control(
             Err(e) => notes.push(format!("family extrusions not read: {e:#}")),
         }
     }
+    // A container ramp's body moves to its one IfcRampFlight, after every pass
+    // above that sets or replaces a body, so the flight is in every interface
+    // that converts, and before the multistory copies and the quantities.
+    let flights = crate::ifc::ramp_flights::attach(model);
+    if flights.written > 0 {
+        crate::ifc::recount_exported(diagnostics, model);
+    }
+    if flights.written > 0 || flights.left_out > 0 {
+        notes.push(crate::ifc::ramp_flights_text(
+            flights.written,
+            flights.left_out,
+        ));
+    }
     // Revit's export writes a multistory stair once per storey. The copies are
     // written after the passes that draw the bodies, so that a copy is its
     // original as they left it, and before the quantities, which reach the

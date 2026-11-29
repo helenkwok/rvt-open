@@ -283,6 +283,8 @@ mod proxy_ports;
 mod railing_type;
 #[path = "../ramp_flight_volume.rs"]
 mod ramp_flight_volume;
+#[path = "../ramp_flights.rs"]
+mod ramp_flights;
 #[path = "../redact_contract.rs"]
 mod redact_contract;
 #[path = "../reference_values.rs"]

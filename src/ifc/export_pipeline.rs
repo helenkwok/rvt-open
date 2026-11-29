@@ -395,6 +395,16 @@ pub enum ExportNote {
         /// The placed rooms of that phase.
         rooms: usize,
     },
+    /// Ramps Revit's export writes as a container were given the
+    /// `IfcRampFlight` that carries their body.
+    #[non_exhaustive]
+    RampFlights {
+        /// Flights written, one per container ramp.
+        written: usize,
+        /// Container ramps given none: no body, no Revit GlobalId to derive the
+        /// flight's from, or pieces, a layer usage or opening cuts of their own.
+        left_out: usize,
+    },
     /// A note of the conversion pipeline ([`crate::convert::Exported::notes`]),
     /// as `rvt-ifc` prints it.
     Text {
@@ -533,7 +543,36 @@ impl fmt::Display for ExportNote {
                 f,
                 "the project's last phase holds no room, so the {rooms} room(s) of {phase:?}, the latest phase that holds any, are written; every other element is of the last phase. Naming the export phase (rvt-ifc --phase, Python's phase=, the MCP phase argument) is exact: naming the last writes no room"
             ),
+            Self::RampFlights { written, left_out } => {
+                f.write_str(&ramp_flights_text(*written, *left_out))
+            }
             Self::Text { text } => f.write_str(text),
+        }
+    }
+}
+
+/// The text of [`ExportNote::RampFlights`], which the conversion pipeline
+/// notes and `ExportNote::from_convert_text` reads back.
+pub(crate) fn ramp_flights_text(written: usize, left_out: usize) -> String {
+    format!(
+        "{written} ramp flights written, each carrying its container ramp's body ({left_out} container ramps given none)"
+    )
+}
+
+impl ExportNote {
+    /// A note of the conversion pipeline as the structured note it is, where
+    /// it has one ([`ExportNote::RampFlights`]); any other is
+    /// [`ExportNote::Text`].
+    fn from_convert_text(text: String) -> Self {
+        let counts = text
+            .strip_suffix(" container ramps given none)")
+            .and_then(|rest| {
+                rest.split_once(" ramp flights written, each carrying its container ramp's body (")
+            })
+            .and_then(|(written, left_out)| Some((written.parse().ok()?, left_out.parse().ok()?)));
+        match counts {
+            Some((written, left_out)) => Self::RampFlights { written, left_out },
+            None => Self::Text { text },
         }
     }
 }
@@ -715,7 +754,7 @@ fn run_export_steps(
         texts
             .into_iter()
             .filter(|text| !text.starts_with("the project's last phase holds no room"))
-            .map(|text| ExportNote::Text { text }),
+            .map(ExportNote::from_convert_text),
     );
 
     if options.revit_set_placement && !placeholder {
