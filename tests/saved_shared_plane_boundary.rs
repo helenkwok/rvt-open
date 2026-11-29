@@ -96,8 +96,10 @@ const REV_TOP: usize = 11;
 const REV_LEFT: usize = 12;
 
 /// A section of a unit cylinder written as a surface of revolution over a line.
-/// The three planar samples are the projection of the revolution samples.
-fn model(heights: [f64; 3], reverse_record: bool) -> (ObjectGraph, [[f64; 3]; 3]) {
+/// The three planar samples are the projection of the revolution samples. With
+/// `stitched`, the revolution's loop starts at the edge before the shared one, whose end
+/// lies 5e-8 from the shared edge's start: the loop keeps that end, not the shared one.
+fn model(heights: [f64; 3], reverse_record: bool, stitched: bool) -> (ObjectGraph, [[f64; 3]; 3]) {
     let angles = [0.0_f64, 0.4, 1.0];
     let plane = angles.map(|u| [u.cos(), u.sin()]);
     let curved = std::array::from_fn::<_, 3, _>(|index| [angles[index], heights[index]]);
@@ -136,7 +138,10 @@ fn model(heights: [f64; 3], reverse_record: bool) -> (ObjectGraph, [[f64; 3]; 3]
             json!({"m_origin": [1., 0., 0.], "m_dirVec": [0., 0., 1.], "m_endParams": [0., 1.]}),
         ),
         ("EdgeLoop", ring_fields(PLANE_FACE, SHARED)),
-        ("EdgeLoop", ring_fields(REV_FACE, SHARED)),
+        (
+            "EdgeLoop",
+            ring_fields(REV_FACE, if stitched { REV_LEFT } else { SHARED }),
+        ),
         ("Edge", edge_fields(faces, successors, &shared)),
         (
             "Edge",
@@ -147,10 +152,26 @@ fn model(heights: [f64; 3], reverse_record: bool) -> (ObjectGraph, [[f64; 3]; 3]
             single_sided(PLANE_FACE, PLANE_LOOP, [0., 0.], plane[0]),
         ),
         ("Edge", single_sided(REV_FACE, REV_TOP, curved[2], [1., 1.])),
-        ("Edge", single_sided(REV_FACE, REV_LEFT, [1., 1.], [0., 1.])),
         (
             "Edge",
-            single_sided(REV_FACE, REV_LOOP, [0., 1.], curved[0]),
+            single_sided(
+                REV_FACE,
+                if stitched { REV_LOOP } else { REV_LEFT },
+                [1., 1.],
+                [0., 1.],
+            ),
+        ),
+        (
+            "Edge",
+            single_sided(
+                REV_FACE,
+                if stitched { SHARED } else { REV_LOOP },
+                [0., 1.],
+                [
+                    curved[0][0] + if stitched { 5e-8 } else { 0. },
+                    curved[0][1],
+                ],
+            ),
         ),
     ];
     (object_graph(objects), plane.map(|[x, y]| [x, y, 0.]))
@@ -210,8 +231,8 @@ fn chain_on_span(mesh: &FaceMesh, first: [f64; 3], last: [f64; 3]) -> Vec<ChordS
 #[test]
 fn synthetic_plane_and_revolution_share_trim_subdivision() {
     // The revolution leaves the plane at the edge's first saved point only.
-    for reverse_record in [false, true] {
-        let (graph, saved) = model([0.0002, 0., 0.], reverse_record);
+    for (reverse_record, stitched) in [(false, false), (true, false), (false, true)] {
+        let (graph, saved) = model([0.0002, 0., 0.], reverse_record, stitched);
         let revolution = face(&graph, REV_FACE).unwrap().unwrap();
         let plane = face(&graph, PLANE_FACE).unwrap().unwrap();
         let mut counts = [0, 0];
@@ -246,7 +267,7 @@ fn synthetic_plane_and_revolution_share_trim_subdivision() {
             "fixture must contain inserted curved vertices"
         );
         println!(
-            "reverse_record {reverse_record}: planar segments {}, revolution segments {}",
+            "reverse_record {reverse_record}, stitched {stitched}: planar segments {}, revolution segments {}",
             counts[0], counts[1]
         );
     }
@@ -257,7 +278,7 @@ fn synthetic_plane_and_revolution_share_trim_subdivision() {
         ("interior", [0., 0.0002, 0.]),
         ("two_ends", [0.0002, 0., 0.0002]),
     ] {
-        let (graph, saved) = model(heights, false);
+        let (graph, saved) = model(heights, false, false);
         let revolution = face(&graph, REV_FACE).unwrap().unwrap();
         let plane = face(&graph, PLANE_FACE).unwrap().unwrap();
         for span in saved.windows(2) {

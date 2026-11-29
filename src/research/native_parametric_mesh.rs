@@ -94,6 +94,23 @@ pub(crate) fn uv_key(p: [f64; 2]) -> [i64; 2] {
     p.map(|x| (x * 1e9).round() as i64)
 }
 
+/// The anchor at `p` and its key: the one keyed at `p`, or else one less than 1e-7 from
+/// it, the distance at which a trim loop joins two edges' ends and keeps the first
+/// (`face_loops_uv`), so the loop's point there may not be the anchored edge's own.
+pub(crate) fn anchor_near(anchors: &PlaneAnchors, p: [f64; 2]) -> Option<([i64; 2], [f64; 3])> {
+    let key = uv_key(p);
+    if let Some(&anchor) = anchors.get(&key) {
+        return Some((key, anchor));
+    }
+    anchors
+        .iter()
+        .find(|(k, _)| {
+            let d = [k[0] - key[0], k[1] - key[1]].map(|v| v as f64 * 1e-9);
+            d[0].hypot(d[1]) < 1e-7
+        })
+        .map(|(k, anchor)| (*k, *anchor))
+}
+
 /// The edges that are chords, their spans, and the anchored ends among them.
 #[derive(Default)]
 struct ChordSpans {
@@ -198,8 +215,8 @@ pub(crate) fn chord_point(
     t: f64,
 ) -> Result<[f64; 3]> {
     let e = surface.bounds();
-    let at = |p: [f64; 2]| match anchors.get(&uv_key(p)) {
-        Some(&anchor) => Ok(anchor),
+    let at = |p: [f64; 2]| match anchor_near(anchors, p) {
+        Some((_, anchor)) => Ok(anchor),
         None => surface.evaluate(p[0].clamp(e[0][0], e[1][0]), p[1].clamp(e[0][1], e[1][1])),
     };
     let (from, to) = (at(a)?, at(b)?);
@@ -1368,9 +1385,8 @@ fn tessellate_loops(
     let mut normals = Vec::with_capacity(uv.len());
     let mut anchored = std::collections::BTreeSet::new();
     for (p, tag) in uv.iter().zip(&tags) {
-        let key = uv_key(*p);
-        let mut v = match grid.plane_anchors.get(&key) {
-            Some(&anchor) => {
+        let mut v = match anchor_near(&grid.plane_anchors, *p) {
+            Some((key, anchor)) => {
                 anchored.insert(key);
                 anchor
             }
