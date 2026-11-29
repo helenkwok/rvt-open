@@ -153,6 +153,7 @@ real      samples
 real      saved_mesh_budget
 real      saved_mesh_limits
 real      saved_shared_plane_boundary skip=synthetic_plane_and_revolution_share_trim_subdivision
+real      hermite_surface_samples
 real      saved_symbol_refusal
 real      scan_limits
 real      revit_property_sets
@@ -206,6 +207,7 @@ contract  binary_inventory
 contract  builtin_catalog_sources
 contract  cut_mesh_quantities
 contract  field_type_coverage
+contract  hermite_surface_faces
 contract  ifc_synthetic_project
 contract  ifc_synthetic_structural
 contract  json_schema_contracts

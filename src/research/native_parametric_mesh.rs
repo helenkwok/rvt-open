@@ -28,7 +28,8 @@ pub(crate) struct FaceGrid {
     pub surface: ParametricSurface,
     pub u: Vec<f64>,
     pub v: Vec<f64>,
-    /// `v` without the trim's own values: the equal steps alone.
+    /// `v` without the trim's own values: the equal steps alone, with a Hermite surface's
+    /// node lines.
     pub v_lattice: Vec<f64>,
     pub trim: Vec<[f64; 2]>,
     pub bounds: [[f64; 2]; 2],
@@ -62,7 +63,9 @@ fn keeps_saved_chords(surface: &ParametricSurface) -> bool {
         ParametricSurface::RuledSurf {
             profile1, profile2, ..
         } => matches!(profile1, Curve::Hermite { .. }) || matches!(profile2, Curve::Hermite { .. }),
-        ParametricSurface::SurfRev { .. } | ParametricSurface::ConeSurf { .. } => true,
+        ParametricSurface::SurfRev { .. }
+        | ParametricSurface::ConeSurf { .. }
+        | ParametricSurface::HermiteSurf { .. } => true,
     }
 }
 
@@ -560,6 +563,12 @@ fn face_grid_impl(
                 )
             }
         },
+        ParametricSurface::HermiteSurf { .. } => {
+            let [nu, nv] = surface
+                .hermite_steps(min, max, CHORD)
+                .context("Hermite surface steps")?;
+            ((max[0] - min[0]) / nu as f64, (max[1] - min[1]) / nv as f64)
+        }
         ParametricSurface::ConeSurf { half_angle, .. } => {
             // The generators are straight: only the angle needs a chord bound.
             let far = min[1].abs().max(max[1].abs());
@@ -668,7 +677,19 @@ fn face_grid_impl(
         Ok((lattice, a))
     };
     let (_, mut u_knots) = axis(0, du)?;
-    let (v_lattice, mut v_knots) = axis(1, dv)?;
+    let (mut v_lattice, mut v_knots) = axis(1, dv)?;
+    // a Hermite surface's cubic changes at its node lines: they are knots too, and lie on the
+    // strip sides of a trimmed face as the equal steps do
+    if let ParametricSurface::HermiteSurf { u, v, .. } = &surface {
+        for (knots, nodes, k) in [(&mut u_knots, u, 0), (&mut v_knots, v, 1)] {
+            knots.extend(nodes.iter().filter(|x| **x > min[k] && **x < max[k]));
+            knots.sort_by(f64::total_cmp);
+            knots.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+        }
+        v_lattice.extend(v.iter().filter(|x| **x > min[1] && **x < max[1]));
+        v_lattice.sort_by(f64::total_cmp);
+        v_lattice.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+    }
     let mut at_u_extra = Vec::new();
     if exchange
         && matches!(
