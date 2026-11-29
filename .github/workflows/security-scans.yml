@@ -29,7 +29,7 @@ jobs:
       # A failed prebuilt download is built from crates.io instead.
       - id: tools4
         continue-on-error: true
-        uses: taiki-e/install-action@ab49d3c64680143e184118bed66a46419fc15519 # v2.90.5
+        uses: taiki-e/install-action@893d6ee8d714b6c7dfe2bcd94e5759e9a7958a7e # v2.90.10
         with: { tool: cargo-deny@0.20.2 }
       - if: steps.tools4.outcome == 'failure'
         shell: bash
@@ -62,14 +62,14 @@ jobs:
       # tried once more, so that it does not turn the run red on its own.
       - id: sarif
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-results.sarif
           category: trivy-fs
       - if: steps.sarif.outcome == 'failure'
         run: sleep 30
       - if: steps.sarif.outcome == 'failure'
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           sarif_file: trivy-results.sarif
           category: trivy-fs
