@@ -77,8 +77,9 @@ fn site_location_reported_as_revit_exports_it() {
     assert_eq!(site["name"], "Internal");
     let latitude = site["latitude_degrees"].as_f64().expect("latitude");
     let longitude = site["longitude_degrees"].as_f64().expect("longitude");
-    assert!(in_cut(latitude, REVIT_LATITUDE), "latitude {latitude}");
-    assert!(in_cut(longitude, REVIT_LONGITUDE), "longitude {longitude}");
+    // The messages leave the values out: a site's position stays out of logs.
+    assert!(in_cut(latitude, REVIT_LATITUDE), "latitude outside Revit's cut");
+    assert!(in_cut(longitude, REVIT_LONGITUDE), "longitude outside Revit's cut");
     let origin: Vec<f64> = site["internal_origin_in_shared_feet"]
         .as_array()
         .expect("origin")
@@ -107,12 +108,12 @@ fn site_location_needs_the_flag_and_redacts_to_its_marker() {
     let text = rvt_info(&[path.as_os_str(), "--site".as_ref()]);
     assert!(text.status.success());
     let text = String::from_utf8_lossy(&text.stdout);
-    assert!(text.contains("=== site ==="), "{text}");
-    assert!(text.contains("turned 40.33"), "{text}");
+    assert!(text.contains("=== site ==="), "no site block");
+    assert!(text.contains("turned 40.33"), "turn not printed");
     let text = rvt_info(&[path.as_os_str(), "--site".as_ref(), "--redact".as_ref()]);
     let text = String::from_utf8_lossy(&text.stdout);
-    assert!(text.contains(rvt::site::REDACTED), "{text}");
-    assert!(!text.contains("latitude:"), "{text}");
+    assert!(text.contains(rvt::site::REDACTED), "no marker");
+    assert!(!text.contains("latitude:"), "a value was printed");
 
     // A folder inventory never reads a site, so the flag is refused, not
     // ignored.
@@ -155,5 +156,5 @@ fn site_location_written_to_the_ifc_as_revit_writes_it() {
         .lines()
         .find(|l| l.contains("=IFCSITE("))
         .expect("IfcSite");
-    assert!(site.contains(&written), "{site}");
+    assert!(site.contains(&written), "IfcSite angles differ from Revit's");
 }

@@ -107,7 +107,7 @@ def point(rows, ref):
     """An IfcCartesianPoint's coordinates, found by its id in the file's text."""
     if not ref or not ref.startswith("#"):
         return None
-    match = re.search(rf"^#{ref[1:]}\s*=\s*IFCCARTESIANPOINT\s*\(\s*\(([^)]*)\)", rows[""][1][0], re.IGNORECASE | re.MULTILINE)
+    match = re.search(rf"^\s*#{ref[1:]}\s*=\s*IFCCARTESIANPOINT\s*\(\s*\(([^)]*)\)", rows[""][1][0], re.IGNORECASE | re.MULTILINE)
     return [float(v) for v in match.group(1).split(",")] if match else None
 
 
