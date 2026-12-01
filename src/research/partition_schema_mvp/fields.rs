@@ -592,6 +592,11 @@ pub const AGGREGATE_WHOLE_FIELD: &str = "m_aggregate_whole";
 /// ([`crate::native_stairs::RailingRecords::container_ramps`]).
 pub const RAMP_CONTAINER_FIELD: &str = "m_ramp_container";
 
+/// A container ramp's width, feet, from its own parameter values
+/// ([`crate::native_stairs::RAMP_WIDTH_PARAMETER`]), written as its flight's
+/// `Qto_RampFlightBaseQuantities.Width`.
+pub const RAMP_WIDTH_FIELD: &str = "m_ramp_width";
+
 /// Classes that aggregate parts instead of carrying a body of their own.
 pub const AGGREGATE_WHOLE_CLASSES: &[&str] = &["Stair", CURTAIN_WALL_CLASS];
 

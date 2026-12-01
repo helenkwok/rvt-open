@@ -379,6 +379,10 @@ pub struct IfcModel {
     /// body, after every step that sets a body.
     #[serde(default, skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub container_ramps: std::collections::BTreeSet<usize>,
+    /// The width of each of `container_ramps` whose record holds one, feet:
+    /// the export writes it as its flight's `Qto_RampFlightBaseQuantities.Width`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub ramp_flight_widths: std::collections::BTreeMap<usize, f64>,
 }
 
 /// A layered element's layers across its thickness.
@@ -1579,6 +1583,7 @@ impl Exporter for PlaceholderExporter {
             wall_profile_height_checks: Default::default(),
             port_joins_left_out: Default::default(),
             container_ramps: Default::default(),
+            ramp_flight_widths: Default::default(),
         })
     }
 }
@@ -2025,6 +2030,7 @@ fn export_rvt_doc_reporting(
         record_handoffs,
         port_joins_left_out,
         container_ramps,
+        ramp_flight_widths,
     ) = append_production_walker_elements(
         rf,
         &mut entities,
@@ -2301,6 +2307,7 @@ fn export_rvt_doc_reporting(
         wall_profile_height_checks,
         port_joins_left_out,
         container_ramps,
+        ramp_flight_widths,
     })
 }
 
@@ -5802,6 +5809,7 @@ type WalkerElementData = (
     std::collections::BTreeMap<usize, Vec<entities::Property>>,
     std::collections::BTreeMap<String, usize>,
     std::collections::BTreeSet<usize>,
+    std::collections::BTreeMap<usize, f64>,
 );
 
 fn append_production_walker_elements(
@@ -5858,10 +5866,12 @@ fn append_production_walker_elements(
             append.record_handoffs,
             append.port_joins_left_out,
             append.container_ramps,
+            append.ramp_flight_widths,
         ));
     }
     // A tuple of more than 12 has no Default of its own.
     Ok((
+        Default::default(),
         Default::default(),
         Default::default(),
         Default::default(),
@@ -8431,6 +8441,7 @@ mod tests {
             wall_profile_height_checks: BTreeMap::new(),
             port_joins_left_out: BTreeMap::new(),
             container_ramps: Default::default(),
+            ramp_flight_widths: Default::default(),
         };
 
         // 2. STEP export: byte-identical across two runs

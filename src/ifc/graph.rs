@@ -709,6 +709,9 @@ impl IfcxGraph {
             if self.ifc4(p, "containerRamp").and_then(Value::as_bool) == Some(true) {
                 model.container_ramps.insert(i);
             }
+            if let Some(width) = self.ifc4(p, "rampFlightWidth").and_then(Value::as_f64) {
+                model.ramp_flight_widths.insert(i, width);
+            }
         }
         for (i, p) in self.order.storeys.iter().enumerate() {
             model.building_storeys.push(entities_storey(self, p));
@@ -1756,6 +1759,9 @@ impl Builder {
             }
             if model.container_ramps.contains(&i) {
                 self.attr4(&p, "containerRamp", json!(true));
+            }
+            if let Some(width) = model.ramp_flight_widths.get(&i) {
+                self.attr4(&p, "rampFlightWidth", json!(width));
             }
         }
         for (i, s) in model.building_storeys.iter().enumerate() {
