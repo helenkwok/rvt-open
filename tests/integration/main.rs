@@ -361,6 +361,8 @@ mod sheet_drawings;
 mod sheet_listing;
 #[path = "../sheet_view.rs"]
 mod sheet_view;
+#[path = "../site_location.rs"]
+mod site_location;
 #[path = "../skipped_members.rs"]
 mod skipped_members;
 #[path = "../space_common.rs"]

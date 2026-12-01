@@ -23,6 +23,7 @@ rvt-open is a clean-room toolkit for Autodesk Revit project, family and template
 ```bash
 cargo build --release
 ./target/release/rvt-info my-project.rvt                       # release, worksharing, previews, schema summary
+./target/release/rvt-info my-project.rvt --site                # its site: latitude, longitude, shared coordinates
 ./target/release/rvt-ifc my-project.rvt -o out.ifc \
     --ifcx out.ifcx --frag out.frag --usda out.usda --usdc out.usdc
 ./target/release/rvt-ifc my-project.rvt -o out.ifc --guid-namespace "my-company ids"   # namespace of generated GlobalIds

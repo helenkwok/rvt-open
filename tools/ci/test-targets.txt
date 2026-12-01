@@ -160,6 +160,7 @@ real      schema_bbox_marker
 real      schema_registry_catalogs
 real      segment_length
 real      serial_number
+real      site_location
 real      space_common
 real      space_containment
 real      space_types
