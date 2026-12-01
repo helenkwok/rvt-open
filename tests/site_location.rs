@@ -78,8 +78,14 @@ fn site_location_reported_as_revit_exports_it() {
     let latitude = site["latitude_degrees"].as_f64().expect("latitude");
     let longitude = site["longitude_degrees"].as_f64().expect("longitude");
     // The messages leave the values out: a site's position stays out of logs.
-    assert!(in_cut(latitude, REVIT_LATITUDE), "latitude outside Revit's cut");
-    assert!(in_cut(longitude, REVIT_LONGITUDE), "longitude outside Revit's cut");
+    assert!(
+        in_cut(latitude, REVIT_LATITUDE),
+        "latitude outside Revit's cut"
+    );
+    assert!(
+        in_cut(longitude, REVIT_LONGITUDE),
+        "longitude outside Revit's cut"
+    );
     let origin: Vec<f64> = site["internal_origin_in_shared_feet"]
         .as_array()
         .expect("origin")
@@ -156,5 +162,8 @@ fn site_location_written_to_the_ifc_as_revit_writes_it() {
         .lines()
         .find(|l| l.contains("=IFCSITE("))
         .expect("IfcSite");
-    assert!(site.contains(&written), "IfcSite angles differ from Revit's");
+    assert!(
+        site.contains(&written),
+        "IfcSite angles differ from Revit's"
+    );
 }
