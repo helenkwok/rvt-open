@@ -83,6 +83,11 @@ Each decoder takes schema-directed instance bytes (from `walker::decode_instance
 
 `Level`, `Grid`, `GridType`, `BasePoint`, `SurveyPoint`, `ProjectPosition`.
 
+A project's site (`GeoLocation`, `GeoSite`) is read by `rvt::georeference`:
+its latitude and longitude and where its internal coordinates sit in its
+shared ones. `rvt-info --site` reports it (`RevitFile::site_location`), and
+the IFC export writes it on `IfcSite` as Revit's export does.
+
 ### Styling (4)
 
 `Material`, `FillPattern`, `LinePattern`, `LineStyle`.

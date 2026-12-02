@@ -633,6 +633,20 @@ impl PyRevitFile {
         Ok(Some(serde_json::to_string(&bfi).map_err(to_py_val)?))
     }
 
+    /// The project's site as a JSON string, as `rvt-info --site --json`
+    /// gives it: `name`, `latitude_degrees`, `longitude_degrees`,
+    /// `internal_origin_in_shared_feet` (east, north, elevation) and
+    /// `internal_x_axis_turn_degrees`. A real project's site gives its
+    /// building's address away: keep it out of shared output.
+    ///
+    /// Returns `None` for a family or a file whose site is not read.
+    fn site_location_json(&mut self) -> PyResult<Option<String>> {
+        let Some(site) = self.inner.site_location() else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::to_string(&site).map_err(to_py_val)?))
+    }
+
     /// Strict variant of [`basic_file_info_json`]. Raises
     /// `ValueError` if the stream is missing or parse fails, instead
     /// of returning `None`. Use when downstream Python code needs

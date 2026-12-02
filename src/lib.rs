@@ -205,6 +205,7 @@ pub mod reader;
 pub mod redact;
 pub mod schema_objects;
 pub mod schema_spatial;
+pub mod site;
 pub mod streams;
 pub mod sun_settings;
 pub mod transmission_data;
