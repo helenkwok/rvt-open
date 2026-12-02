@@ -657,10 +657,12 @@ probe_family() { # probe family
 # it reads of a file, its site included, and a run cannot be trusted to leave
 # them out by its filter, so no probe runs on them. They are still exported and
 # scored as every sample is.
-PRIVATE_POSITION_SAMPLES="*-snowdon_towers_sample_*"
+# An array, expanded quoted, so a pattern is never globbed against the files
+# in the working directory before the case statement matches it.
+PRIVATE_POSITION_SAMPLES=("*-snowdon_towers_sample_*")
 private_position() { # sample
   local pattern
-  for pattern in $PRIVATE_POSITION_SAMPLES; do
+  for pattern in "${PRIVATE_POSITION_SAMPLES[@]}"; do
     # shellcheck disable=SC2254 # each is a pattern
     case "$(basename "$1" .rvt)" in $pattern) return 0 ;; esac
   done
@@ -677,7 +679,8 @@ probe_sample() { # probe sample
   probe "$1" "$dir" "$(probe_out "$dir" probe "$1")" "$sample" --records
   if [ -n "${PROBE_PAIR_RELEASE:-}" ] && [ "$(basename "$sample" | cut -c1-4)" != "$PROBE_PAIR_RELEASE" ]; then
     for copy in "$SAMPLE_DIR/$PROBE_PAIR_RELEASE"-*.rvt; do
-      [ -f "$copy" ] && [ "$(pair_key "$copy")" = "$(pair_key "$sample")" ] || continue
+      [ -f "$copy" ] && wanted_sample "$copy" && ! private_position "$copy" \
+        && [ "$(pair_key "$copy")" = "$(pair_key "$sample")" ] || continue
       probe "$1" "$dir" "$(probe_out "$dir" probe-pair "$1")" "$sample" "$copy"
     done
   fi

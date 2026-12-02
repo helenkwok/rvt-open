@@ -126,12 +126,11 @@ manifest_err=0
 while IFS= read -r raw_line || [ -n "$raw_line" ]; do
   line_no=$((line_no + 1))
   raw_line="${raw_line%$'\r'}"
-  case "$raw_line" in
-    "" | \#* | [[:space:]]\#*) continue ;;
-  esac
-  # Strip leading/trailing whitespace check for blank lines.
+  # Blank lines and comments, however far a comment is indented, are skipped.
   trimmed=$(printf '%s' "$raw_line" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
-  [ -z "$trimmed" ] && continue
+  case "$trimmed" in
+    "" | \#*) continue ;;
+  esac
 
   # Split whitespace-separated fields (manifest tokens hold no spaces).
   # shellcheck disable=SC2206

@@ -267,11 +267,12 @@ fn r2025_windows_take_their_types_fire_rating() {
         return;
     };
     let model = dir.join("12_Rooms_Door_Windows.rvt");
-    if !model.exists() {
-        eprintln!("skipping: no R2025 model 12");
+    let reference = model.with_extension("ifc");
+    if !model.exists() || !reference.exists() {
+        eprintln!("skipping: no R2025 model 12 and reference export");
         return;
     }
-    let (paired, differ) = pair(&model, &model.with_extension("ifc"), &["Fire Rating"]);
+    let (paired, differ) = pair(&model, &reference, &["Fire Rating"]);
     assert!(differ.is_empty(), "differ from Revit's: {differ:?}");
     assert_eq!(paired, 3, "the three windows' Fire Rating");
     // The value is the type's: the window instances hold none of their own.
