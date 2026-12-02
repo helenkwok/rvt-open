@@ -831,14 +831,16 @@ fn face_links(g: &ObjectGraph, fi: usize) -> Result<Vec<(usize, usize, usize)>> 
 /// trimmed surfaces of revolution exchange nothing: letting them changed the drawing of
 /// coverings of the BIM4LCA housing models. A Hermite surface sizes its steps by its own
 /// curvature, so two neighbours can step a shared curved edge differently: it takes and
-/// gives points with every ruled, revolved or Hermite neighbour, trimmed or not, but for a
-/// trimmed surface of revolution as above.
+/// gives points with every ruled, revolved or Hermite neighbour, trimmed or not, and takes a
+/// trimmed surface of revolution's too (which takes a Hermite face's only when that is
+/// rectangular, as above).
 fn takes(a: &FaceGrid, b: &FaceGrid) -> bool {
     use ParametricSurface::{HermiteSurf, RuledSurf, SurfRev};
     let trimmed_revolution =
         |f: &FaceGrid| matches!(f.surface, SurfRev { .. }) && f.loops.is_some();
     if trimmed_revolution(b) {
-        return matches!(a.surface, SurfRev { .. }) && a.loops.is_none();
+        return matches!(a.surface, HermiteSurf { .. })
+            || (matches!(a.surface, SurfRev { .. }) && a.loops.is_none());
     }
     if trimmed_revolution(a) {
         return b.loops.is_none()

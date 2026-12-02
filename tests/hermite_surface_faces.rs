@@ -7,7 +7,8 @@
 //! meshed on the surface over exactly its trim. A periodic surface and a node array that is
 //! not the grid's are refused. The steps hold a cell within the chord after a node line where
 //! the curvature starts afresh, and across a cell's diagonal where both axes bend it; two
-//! Hermite faces draw a shared curved edge through the same points.
+//! Hermite faces, or a Hermite face and a trimmed surface of revolution, draw a shared edge
+//! through the same points.
 
 use rvt::research::native_parameters::ObjectGraph;
 use rvt::research::native_parametric_surface::ParametricSurface;
@@ -482,4 +483,113 @@ fn hermite_faces_step_a_shared_curved_edge_alike() {
         "A and B step the shared edge differently"
     );
     assert!(va.iter().zip(&vb).all(|(x, y)| (x - y).abs() < 1e-9));
+}
+
+#[test]
+fn hermite_face_takes_a_trimmed_revolutions_edge_points() {
+    // a turn of 1.2 of a unit cylinder, (cos u, sin u, v), trimmed with a slanted top so it is
+    // no rectangle, above a Hermite face B whose top edge v = 1 runs along the cylinder's foot
+    // for u in [0, 1]: B = (cos u, sin u, v - 1) at its nodes, so a cubic close to the arc. The
+    // revolution steps the arc in equal angles over its 1.2 turn, which B's own equal steps
+    // over [0, 1] miss, and the edge saves only its ends
+    let b = hermite_fields(&[0., 1.], &[0., 1.], |u, v| {
+        let (s, c) = u.sin_cos();
+        [[c, s, v - 1.], [-s, c, 0.], [0., 0., 1.], [0., 0., 0.]]
+    });
+    let plain = |face: usize, next: usize, p: [f64; 2], q: [f64; 2]| {
+        json!({
+            "m_pFace": [reference(Some(face)), reference(None)],
+            "m_next": [reference(Some(next)), reference(None)],
+            "m_firstAndLastEdgePnts": [{"uv": [p, [0., 0.]]}, {"uv": [q, [0., 0.]]}],
+            "m_interiorEdgePnts": [],
+        })
+    };
+    let face_record = |surface: usize, first_loop: usize| {
+        json!({
+            "m_pFirstLoop": reference(Some(first_loop)),
+            "m_pSurf": reference(Some(surface)),
+            "m_faceRegions": [],
+            "m_faceFlags_v9": 0,
+            "m_renderStyleId": 0,
+        })
+    };
+    let edge_loop = |face: usize, first: usize| {
+        json!({
+            "m_pFace": reference(Some(face)),
+            "m_next": reference(Some(first)),
+            "m_nextLoop": reference(None),
+            "m_open": false,
+        })
+    };
+    // objects: the revolution's face, surface, profile and loop; B's face, surface and loop;
+    // the shared edge; the revolution's other four edges, then B's three
+    let g = object_graph(vec![
+        ("Face", face_record(1, 3)),
+        (
+            "SurfRev",
+            json!({
+                "m_center": [0., 0., 0.], "m_xVec": [1., 0., 0.],
+                "m_yVec": [0., 1., 0.], "m_zVec": [0., 0., 1.],
+                "m_orientFlag": true, "m_Envelope": {"m_corners": [[0., 0.], [1.2, 1.]]},
+                "m_pProfileCurve": reference(Some(2)),
+            }),
+        ),
+        (
+            "GLine",
+            json!({"m_origin": [1., 0., 0.], "m_dirVec": [0., 0., 1.], "m_endParams": [0., 1.]}),
+        ),
+        ("EdgeLoop", edge_loop(0, 7)),
+        ("Face", face_record(5, 6)),
+        ("HermiteSurf", b),
+        ("EdgeLoop", edge_loop(4, 12)),
+        (
+            "Edge",
+            json!({
+                "m_pFace": [reference(Some(0)), reference(Some(4))],
+                "m_next": [reference(Some(8)), reference(Some(14))],
+                "m_firstAndLastEdgePnts": [
+                    {"uv": [[0., 0.], [0., 1.]]}, {"uv": [[1., 0.], [1., 1.]]}
+                ],
+                "m_interiorEdgePnts": [],
+            }),
+        ),
+        ("Edge", plain(0, 9, [1., 0.], [1.2, 0.])),
+        ("Edge", plain(0, 10, [1.2, 0.], [1.2, 1.])),
+        ("Edge", plain(0, 11, [1.2, 1.], [0., 0.5])),
+        ("Edge", plain(0, 3, [0., 0.5], [0., 0.])),
+        ("Edge", plain(4, 13, [0., 0.], [1., 0.])),
+        ("Edge", plain(4, 7, [1., 0.], [1., 1.])),
+        ("Edge", plain(4, 6, [0., 1.], [0., 0.])),
+    ]);
+    let mesh = |fi: usize| face(&g, fi).expect("meshed").expect("bounded face");
+    // the angles the revolution draws on the shared stretch of its foot
+    let mut angles: Vec<f64> = mesh(0)
+        .vertices
+        .iter()
+        .filter(|p| p[2].abs() < 1e-12)
+        .map(|p| p[1].atan2(p[0]))
+        .filter(|a| *a < 1. + 1e-9)
+        .collect();
+    angles.sort_by(f64::total_cmp);
+    angles.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+    // B's points on its top edge, which lies at height 0
+    let top: Vec<[f64; 3]> = mesh(4)
+        .vertices
+        .into_iter()
+        .filter(|p| p[2].abs() < 1e-12)
+        .collect();
+    let surface = ParametricSurface::read(&g, 5).expect("HermiteSurf reads");
+    assert!(
+        angles.len() > 2,
+        "the revolution draws the edge through {} points",
+        angles.len()
+    );
+    for a in &angles {
+        let want = surface.evaluate(*a, 1.).expect("inside");
+        assert!(
+            top.iter()
+                .any(|p| (0..3).all(|k| (p[k] - want[k]).abs() < 1e-9)),
+            "B draws no point at the revolution's angle {a}"
+        );
+    }
 }
