@@ -394,6 +394,123 @@ pub enum ParametricSurface {
         envelope: [[f64; 2]; 2],
         orient: bool,
     },
+    /// Revit's `HermiteSurf`: a grid of bicubic Hermite cells over the
+    /// increasing `u` and `v` parameters, node `(i, j)` (`SplineSrfNode`) at
+    /// `j * u.len() + i`. Each node holds the point there, its tangents along
+    /// `u` and `v` and its mixed derivative, all per unit parameter.
+    HermiteSurf {
+        u: Vec<f64>,
+        v: Vec<f64>,
+        nodes: Vec<SurfaceNode>,
+        envelope: [[f64; 2]; 2],
+        orient: bool,
+    },
+}
+
+/// One node of a [`ParametricSurface::HermiteSurf`]: the point, the tangents
+/// along `u` and along `v`, and the mixed derivative.
+#[derive(Debug, Clone, Copy)]
+pub struct SurfaceNode {
+    pub point: Point,
+    pub du: Point,
+    pub dv: Point,
+    pub twist: Point,
+}
+
+/// The cubic Hermite basis at `s` in a cell `h` long, for the first and
+/// second end: the weights of the end's value and of its tangent, then their
+/// first and second derivatives with respect to the parameter.
+fn hermite_basis(s: f64, h: f64) -> [[[f64; 2]; 2]; 3] {
+    let (s2, s3) = (s * s, s * s * s);
+    [
+        [
+            [2. * s3 - 3. * s2 + 1., h * (s3 - 2. * s2 + s)],
+            [-2. * s3 + 3. * s2, h * (s3 - s2)],
+        ],
+        [
+            [(6. * s2 - 6. * s) / h, 3. * s2 - 4. * s + 1.],
+            [(-6. * s2 + 6. * s) / h, 3. * s2 - 2. * s],
+        ],
+        [
+            [(12. * s - 6.) / (h * h), (6. * s - 4.) / h],
+            [(-12. * s + 6.) / (h * h), (6. * s - 2.) / h],
+        ],
+    ]
+}
+
+/// The cell of the increasing `knots` holding `t`: its first index, its length
+/// and the local parameter. Before the first knot or past the last, the end
+/// cell continues (its local parameter below 0 or above 1): a surface's
+/// envelope may reach past its node lines.
+fn cell(knots: &[f64], t: f64) -> (usize, f64, f64) {
+    let i = knots
+        .windows(2)
+        .position(|w| t <= w[1])
+        .unwrap_or(knots.len() - 2);
+    let h = knots[i + 1] - knots[i];
+    (i, h, (t - knots[i]) / h)
+}
+
+/// A Hermite surface's derivative of order `order` along `(u, v)` at the point `at`:
+/// `(0, 0)` is the point.
+fn hermite_surface_at(
+    knots: (&[f64], &[f64]),
+    nodes: &[SurfaceNode],
+    at: (f64, f64),
+    order: (usize, usize),
+) -> Point {
+    let cells = (cell(knots.0, at.0).0, cell(knots.1, at.1).0);
+    hermite_patch_at(knots, nodes, cells, at, order)
+}
+
+/// As [`hermite_surface_at`], on the patch of the cells `(iu, iv)` whatever cell `at` lies
+/// in: at a node line, either neighbour's own cubic.
+fn hermite_patch_at(
+    knots: (&[f64], &[f64]),
+    nodes: &[SurfaceNode],
+    (iu, iv): (usize, usize),
+    at: (f64, f64),
+    order: (usize, usize),
+) -> Point {
+    let (hu, hv) = (knots.0[iu + 1] - knots.0[iu], knots.1[iv + 1] - knots.1[iv]);
+    let (s, t) = ((at.0 - knots.0[iu]) / hu, (at.1 - knots.1[iv]) / hv);
+    let (bu, bv) = (hermite_basis(s, hu)[order.0], hermite_basis(t, hv)[order.1]);
+    let mut out = [0.; 3];
+    for (a, wu) in bu.iter().enumerate() {
+        for (b, wv) in bv.iter().enumerate() {
+            let n = nodes[(iv + b) * knots.0.len() + iu + a];
+            for (k, o) in out.iter_mut().enumerate() {
+                *o += wu[0] * wv[0] * n.point[k]
+                    + wu[1] * wv[0] * n.du[k]
+                    + wu[0] * wv[1] * n.dv[k]
+                    + wu[1] * wv[1] * n.twist[k];
+            }
+        }
+    }
+    out
+}
+
+/// A strictly increasing list of at least two parameters.
+fn knots(v: &Fv, n: &str) -> Result<Vec<f64>> {
+    let k = v
+        .as_array()
+        .with_context(|| format!("{n} must be an array"))?
+        .iter()
+        .map(|x| x.as_f64().filter(|x| x.is_finite()).context("parameter"))
+        .collect::<Result<Vec<_>>>()?;
+    ensure!(
+        k.len() >= 2 && k.windows(2).all(|w| w[1] > w[0]),
+        "{n} not increasing"
+    );
+    Ok(k)
+}
+
+/// A node tangent, saved as a point or as a one-point array.
+fn tangent(v: &Fv, n: &str) -> Result<Point> {
+    match v.as_array() {
+        Some(a) if a.len() == 1 => p(&a[0], n),
+        _ => p(v, n),
+    }
 }
 
 impl ParametricSurface {
@@ -480,6 +597,46 @@ impl ParametricSurface {
                         .context("surface orientation")?,
                 })
             }
+            "HermiteSurf" => {
+                let f = &s.fields;
+                ensure!(
+                    f["m_periodic"].as_array().is_some_and(
+                        |a| a.len() == 2 && a.iter().all(|x| x.as_bool() == Some(false))
+                    ),
+                    "periodic or unflagged Hermite surface"
+                );
+                let (u, v) = (
+                    knots(&f["m_uParams"], "u parameters")?,
+                    knots(&f["m_vParams"], "v parameters")?,
+                );
+                let array = f["m_NodeArray"]
+                    .as_array()
+                    .context("Hermite surface nodes")?;
+                ensure!(
+                    array.len() == u.len() * v.len(),
+                    "Hermite surface node count"
+                );
+                let nodes = array
+                    .iter()
+                    .map(|n| -> Result<SurfaceNode> {
+                        let t = n["m_iTangent"].as_array().context("node tangents")?;
+                        ensure!(t.len() == 2, "node tangent count");
+                        Ok(SurfaceNode {
+                            point: p(&n["m_iPoint"], "node point")?,
+                            du: tangent(&t[0], "node u tangent")?,
+                            dv: tangent(&t[1], "node v tangent")?,
+                            twist: p(&n["m_iMixedDer"], "node mixed derivative")?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                Ok(Self::HermiteSurf {
+                    u,
+                    v,
+                    nodes,
+                    envelope,
+                    orient: f["m_orientFlag"].as_bool().context("surface orientation")?,
+                })
+            }
             name => bail!("unsupported parametric surface {name}"),
         }
     }
@@ -487,14 +644,16 @@ impl ParametricSurface {
         match self {
             Self::SurfRev { envelope, .. }
             | Self::RuledSurf { envelope, .. }
-            | Self::ConeSurf { envelope, .. } => *envelope,
+            | Self::ConeSurf { envelope, .. }
+            | Self::HermiteSurf { envelope, .. } => *envelope,
         }
     }
     pub fn orientation(&self) -> bool {
         match self {
             Self::SurfRev { orient, .. }
             | Self::RuledSurf { orient, .. }
-            | Self::ConeSurf { orient, .. } => *orient,
+            | Self::ConeSurf { orient, .. }
+            | Self::HermiteSurf { orient, .. } => *orient,
         }
     }
     pub fn evaluate(&self, u: f64, v: f64) -> Result<Point> {
@@ -551,6 +710,12 @@ impl ParametricSurface {
                 let radial = add(mul(*x, cu), mul(*y, su));
                 add(*apex, mul(add(mul(*z, ca), mul(radial, sa)), v))
             }
+            Self::HermiteSurf {
+                u: ku,
+                v: kv,
+                nodes,
+                ..
+            } => hermite_surface_at((ku, kv), nodes, (u, v), (0, 0)),
         })
     }
     pub fn normal(&self, u: f64, v: f64) -> Result<Point> {
@@ -627,6 +792,24 @@ impl ParametricSurface {
             ensure!(l > 1e-12, "surface normal is singular");
             return Ok(mul(n, if *orient { 1. / l } else { -1. / l }));
         }
+        if let Self::HermiteSurf {
+            u: ku,
+            v: kv,
+            nodes,
+            orient,
+            ..
+        } = self
+        {
+            let at = |order| hermite_surface_at((ku, kv), nodes, (u, v), order);
+            let n = cross(at((1, 0)), at((0, 1)));
+            ensure!(
+                n.iter().all(|value| value.is_finite()),
+                "nonfinite surface normal"
+            );
+            let l = len(n);
+            ensure!(l > 1e-12, "surface normal is singular");
+            return Ok(mul(n, if *orient { 1. / l } else { -1. / l }));
+        }
         let Self::RuledSurf {
             profile1,
             profile2,
@@ -662,6 +845,90 @@ impl ParametricSurface {
         let l = len(n);
         ensure!(l > 1e-12, "surface normal is singular");
         Ok(mul(n, if *orient { 1. / l } else { -1. / l }))
+    }
+}
+
+impl ParametricSurface {
+    /// For a Hermite surface, the equal steps along `u` and `v` between `lo` and
+    /// `hi` that aim to hold a cell of two triangles within `chord` feet of the
+    /// surface, each at most [`SPLINE_STEP_CAP`]; `None` for any other surface.
+    /// Along each axis the bound is the greatest second derivative over the cells
+    /// the range crosses (linear along that axis within a cell, so taken at the
+    /// ends of each cell's own cubic, at four places across it), and the steps are cut
+    /// further while the bends of a cell's diagonal from both axes and the mixed
+    /// derivative together are over `chord`.
+    pub fn hermite_steps(&self, lo: [f64; 2], hi: [f64; 2], chord: f64) -> Option<[usize; 2]> {
+        let Self::HermiteSurf { u, v, nodes, .. } = self else {
+            return None;
+        };
+        let (mut uu, mut vv, mut uv) = (0.0_f64, 0.0_f64, 0.0_f64);
+        let inside = |k: &[f64], axis: usize| -> Vec<f64> {
+            let mut at: Vec<f64> = k
+                .iter()
+                .copied()
+                .filter(|x| *x > lo[axis] && *x < hi[axis])
+                .collect();
+            at.extend([lo[axis], hi[axis]]);
+            at.sort_by(f64::total_cmp);
+            at
+        };
+        let (us, vs) = (inside(u, 0), inside(v, 1));
+        for w in us.windows(2) {
+            for z in vs.windows(2) {
+                // each piece on its own patch: at a node line the next cell's second
+                // derivative starts afresh
+                let cells = (cell(u, (w[0] + w[1]) / 2.).0, cell(v, (z[0] + z[1]) / 2.).0);
+                for a in 0..4 {
+                    let f = f64::from(a) / 3.;
+                    for b in 0..2 {
+                        let e = f64::from(b);
+                        let su = w[0] + (w[1] - w[0]) * e;
+                        let sv = z[0] + (z[1] - z[0]) * f;
+                        let tu = w[0] + (w[1] - w[0]) * f;
+                        let tv = z[0] + (z[1] - z[0]) * e;
+                        let at =
+                            |p: (f64, f64), o| len(hermite_patch_at((u, v), nodes, cells, p, o));
+                        uu = uu.max(at((su, sv), (2, 0)));
+                        vv = vv.max(at((tu, tv), (0, 2)));
+                        uv = uv.max(at((su, sv), (1, 1))).max(at((tu, tv), (1, 1)));
+                    }
+                }
+            }
+        }
+        let cap = SPLINE_STEP_CAP as f64;
+        let steps = |second: f64, span: f64| {
+            if second.is_finite() {
+                (span * (second / (8. * chord)).sqrt())
+                    .ceil()
+                    .clamp(1., cap)
+            } else {
+                cap
+            }
+        };
+        let (su, sv) = (hi[0] - lo[0], hi[1] - lo[1]);
+        let (mut nu, mut nv) = (steps(uu, su), steps(vv, sv));
+        // one budget for a cell: the two axes and the twist all bend its diagonal
+        let bends = |nu: f64, nv: f64| {
+            let (hu, hv) = (su / nu, sv / nv);
+            [uu * hu * hu / 8., vv * hv * hv / 8., uv * hu * hv / 4.]
+        };
+        loop {
+            let [a, b, c] = bends(nu, nv);
+            let bend = a + b + c;
+            if bend.is_nan() || bend <= chord || (nu >= cap && nv >= cap) {
+                break;
+            }
+            // halve the step that bends the cell most; the twist bends along both
+            if (c >= a && c >= b) || !bend.is_finite() {
+                nu = (nu * 2.).min(cap);
+                nv = (nv * 2.).min(cap);
+            } else if (a >= b && nu < cap) || nv >= cap {
+                nu = (nu * 2.).min(cap);
+            } else {
+                nv = (nv * 2.).min(cap);
+            }
+        }
+        Some([nu as usize, nv as usize])
     }
 }
 

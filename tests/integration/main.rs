@@ -201,6 +201,10 @@ mod gltf_element_alpha;
 mod gltf_normals;
 #[path = "../guid_namespace.rs"]
 mod guid_namespace;
+#[path = "../hermite_surface_faces.rs"]
+mod hermite_surface_faces;
+#[path = "../hermite_surface_samples.rs"]
+mod hermite_surface_samples;
 #[path = "../history_hardening.rs"]
 mod history_hardening;
 #[path = "../ifc_export_overrides.rs"]
