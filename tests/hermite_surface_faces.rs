@@ -5,7 +5,9 @@
 //! evaluator to rounding, its normal, its end cells continued over an envelope wider than its
 //! node lines, and that a face trimmed to the whole grid, or to a triangle inside it, is
 //! meshed on the surface over exactly its trim. A periodic surface and a node array that is
-//! not the grid's are refused.
+//! not the grid's are refused. The steps hold a cell within the chord after a node line where
+//! the curvature starts afresh, and across a cell's diagonal where both axes bend it; two
+//! Hermite faces draw a shared curved edge through the same points.
 
 use rvt::research::native_parameters::ObjectGraph;
 use rvt::research::native_parametric_surface::ParametricSurface;
@@ -282,4 +284,202 @@ fn periodic_or_short_hermite_surfaces_are_refused() {
         assert!(ParametricSurface::read(&g, 1).is_err());
         assert!(face(&g, 0).is_err());
     }
+}
+
+/// Fields of a Hermite surface over the node lines `us` and `vs`, the envelope their own
+/// range, whose node at `(u, v)` is `node(u, v)`: the point, the two tangents and the mixed
+/// derivative.
+fn hermite_fields(us: &[f64], vs: &[f64], node: impl Fn(f64, f64) -> [[f64; 3]; 4]) -> Value {
+    let mut nodes = Vec::new();
+    for &v in vs {
+        for &u in us {
+            let [p, du, dv, twist] = node(u, v);
+            nodes.push(json!({
+                "m_iPoint": p, "m_iTangent": [du, dv], "m_iMixedDer": twist,
+            }));
+        }
+    }
+    let last = |k: &[f64]| k[k.len() - 1];
+    json!({
+        "m_Envelope": {"m_corners": [[us[0], vs[0]], [last(us), last(vs)]]},
+        "m_orientFlag": true,
+        "m_periodic": [false, false],
+        "m_constructedOK": true,
+        "m_uParams": us,
+        "m_vParams": vs,
+        "m_NodeArray": nodes,
+    })
+}
+
+/// The greatest gap between the surface and the chord across each piece of `lattice` along
+/// `u` at height `v`, sampled at nine places in each piece.
+fn chord_gap_along_u(surface: &ParametricSurface, lattice: &[f64], v: f64) -> f64 {
+    let z = |u: f64| surface.evaluate(u, v).expect("inside")[2];
+    let mut gap = 0.0_f64;
+    for w in lattice.windows(2) {
+        for i in 1..10 {
+            let s = f64::from(i) / 10.;
+            let u = w[0] + (w[1] - w[0]) * s;
+            gap = gap.max((z(u) - (z(w[0]) * (1. - s) + z(w[1]) * s)).abs());
+        }
+    }
+    gap
+}
+
+#[test]
+fn hermite_steps_bound_the_cell_after_a_node_line() {
+    // flat before u = 0.5 and x^3 - 1.5 x^2 (x = u - 0.5) after it: both cells end flat at the
+    // node line, so the second derivative is 0 at every end but the right cell's start (-3)
+    let us = [0., 0.5, 1.];
+    let z = |u: f64| {
+        let x = (u - 0.5).max(0.);
+        (x * x * x - 1.5 * x * x, 3. * x * x - 3. * x)
+    };
+    let g = face_graph(
+        &[[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+        hermite_fields(&us, &[0., 1.], |u, v| {
+            let (h, hu) = z(u);
+            [[u, v, h], [1., 0., hu], [0., 1., 0.], [0., 0., 0.]]
+        }),
+    );
+    let surface = ParametricSurface::read(&g, 1).expect("HermiteSurf reads");
+    let chord = 0.001;
+    let [nu, _] = surface
+        .hermite_steps([0., 0.], [1., 1.], chord)
+        .expect("Hermite steps");
+    // the mesher's lattice: the equal steps with the node line
+    let mut lattice: Vec<f64> = (0..=nu).map(|i| i as f64 / nu as f64).collect();
+    lattice.push(0.5);
+    lattice.sort_by(f64::total_cmp);
+    lattice.dedup_by(|a, b| (*a - *b).abs() < 1e-12);
+    let gap = chord_gap_along_u(&surface, &lattice, 0.5);
+    assert!(gap <= chord, "{nu} steps leave a gap of {gap} ft");
+}
+
+#[test]
+fn hermite_steps_share_one_budget_between_the_axes() {
+    // u^2 + v^2 bends a cell's diagonal by the bends along both axes together
+    let g = face_graph(
+        &[[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+        hermite_fields(&[0., 1.], &[0., 1.], |u, v| {
+            [
+                [u, v, u * u + v * v],
+                [1., 0., 2. * u],
+                [0., 1., 2. * v],
+                [0., 0., 0.],
+            ]
+        }),
+    );
+    let surface = ParametricSurface::read(&g, 1).expect("HermiteSurf reads");
+    let chord = 0.001;
+    let [nu, nv] = surface
+        .hermite_steps([0., 0.], [1., 1.], chord)
+        .expect("Hermite steps");
+    let (hu, hv) = (1. / nu as f64, 1. / nv as f64);
+    let z = |u: f64, v: f64| surface.evaluate(u, v).expect("inside")[2];
+    // both diagonals of the first cell, at their midpoints (the surface bends the same in
+    // every cell)
+    let mid = z(hu / 2., hv / 2.);
+    let gaps = [
+        (mid - (z(0., 0.) + z(hu, hv)) / 2.).abs(),
+        (mid - (z(hu, 0.) + z(0., hv)) / 2.).abs(),
+    ];
+    assert!(
+        gaps.iter().all(|g| *g <= chord),
+        "[{nu}, {nv}] steps leave gaps {gaps:?}"
+    );
+}
+
+/// Two faces on Hermite surfaces trimmed to `[0, 1]^2` sharing the edge `u = 1` of the
+/// first (`u = 0` of the second). Objects: face A, surface A, loop A, face B, surface B,
+/// loop B, the shared edge, then A's other three edges and B's.
+fn two_face_graph(a: Value, b: Value) -> ObjectGraph {
+    let face = |surface: usize, first_loop: usize| {
+        json!({
+            "m_pFirstLoop": reference(Some(first_loop)),
+            "m_pSurf": reference(Some(surface)),
+            "m_faceRegions": [],
+            "m_faceFlags_v9": 0,
+            "m_renderStyleId": 0,
+        })
+    };
+    let edge_loop = |face: usize, first: usize| {
+        json!({
+            "m_pFace": reference(Some(face)),
+            "m_next": reference(Some(first)),
+            "m_nextLoop": reference(None),
+            "m_open": false,
+        })
+    };
+    let plain = |face: usize, next: usize, p: [f64; 2], q: [f64; 2]| {
+        json!({
+            "m_pFace": [reference(Some(face)), reference(None)],
+            "m_next": [reference(Some(next)), reference(None)],
+            "m_firstAndLastEdgePnts": [{"uv": [p, [0., 0.]]}, {"uv": [q, [0., 0.]]}],
+            "m_interiorEdgePnts": [],
+        })
+    };
+    object_graph(vec![
+        ("Face", face(1, 2)),
+        ("HermiteSurf", a),
+        ("EdgeLoop", edge_loop(0, 7)),
+        ("Face", face(4, 5)),
+        ("HermiteSurf", b),
+        ("EdgeLoop", edge_loop(3, 10)),
+        (
+            "Edge",
+            json!({
+                "m_pFace": [reference(Some(0)), reference(Some(3))],
+                "m_next": [reference(Some(8)), reference(Some(5))],
+                "m_firstAndLastEdgePnts": [
+                    {"uv": [[1., 0.], [0., 0.]]}, {"uv": [[1., 1.], [0., 1.]]}
+                ],
+                "m_interiorEdgePnts": [],
+            }),
+        ),
+        ("Edge", plain(0, 6, [0., 0.], [1., 0.])),
+        ("Edge", plain(0, 9, [1., 1.], [0., 1.])),
+        ("Edge", plain(0, 2, [0., 1.], [0., 0.])),
+        ("Edge", plain(3, 11, [0., 0.], [1., 0.])),
+        ("Edge", plain(3, 12, [1., 0.], [1., 1.])),
+        ("Edge", plain(3, 6, [1., 1.], [0., 1.])),
+    ])
+}
+
+#[test]
+fn hermite_faces_step_a_shared_curved_edge_alike() {
+    // A = (u, v, v^2) bends little along the edge; B = (1 + u, v, (1 + 3u) v^2) bends more
+    // across it, so on its own B would step the shared edge x = 1 far finer than A
+    let a = hermite_fields(&[0., 1.], &[0., 1.], |u, v| {
+        [[u, v, v * v], [1., 0., 0.], [0., 1., 2. * v], [0., 0., 0.]]
+    });
+    let b = hermite_fields(&[0., 1.], &[0., 1.], |u, v| {
+        [
+            [1. + u, v, (1. + 3. * u) * v * v],
+            [1., 0., 3. * v * v],
+            [0., 1., 2. * (1. + 3. * u) * v],
+            [0., 0., 6. * v],
+        ]
+    });
+    let g = two_face_graph(a, b);
+    let edge_vs = |fi: usize| {
+        let mesh = face(&g, fi).expect("meshed").expect("bounded face");
+        let mut vs: Vec<f64> = mesh
+            .vertices
+            .iter()
+            .filter(|p| (p[0] - 1.).abs() < 1e-12)
+            .map(|p| p[1])
+            .collect();
+        vs.sort_by(f64::total_cmp);
+        vs.dedup_by(|x, y| (*x - *y).abs() < 1e-9);
+        vs
+    };
+    let (va, vb) = (edge_vs(0), edge_vs(3));
+    assert!(va.len() > 2, "A draws the edge through {} points", va.len());
+    assert_eq!(
+        va.len(),
+        vb.len(),
+        "A and B step the shared edge differently"
+    );
+    assert!(va.iter().zip(&vb).all(|(x, y)| (x - y).abs() < 1e-9));
 }

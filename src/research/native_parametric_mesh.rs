@@ -310,7 +310,7 @@ pub(crate) fn face_grid(g: &ObjectGraph, fi: usize) -> Result<FaceGrid> {
 /// [`face_grid`]; with `allow_general` a trim that is not one rectangle
 /// (several loops, slanted or curved edges) is kept as its UV loops.
 ///
-/// With `exchange`, a ruled face or a surface of revolution also takes the points the faces
+/// With `exchange`, a ruled, revolved or Hermite face also takes the points the faces
 /// of its group draw along the edges they share (`seam_group`).
 fn face_grid_impl(
     g: &ObjectGraph,
@@ -694,7 +694,9 @@ fn face_grid_impl(
     if exchange
         && matches!(
             surface,
-            ParametricSurface::RuledSurf { .. } | ParametricSurface::SurfRev { .. }
+            ParametricSurface::RuledSurf { .. }
+                | ParametricSurface::SurfRev { .. }
+                | ParametricSurface::HermiteSurf { .. }
         )
     {
         let ex = group_seams(g, fi);
@@ -827,20 +829,30 @@ fn face_links(g: &ObjectGraph, fi: usize) -> Result<Vec<(usize, usize, usize)>> 
 /// revolution whose trim is not one rectangle and a rectangular neighbour take each other's
 /// points too (a rectangular ruled face does not take the trimmed revolution's), but two
 /// trimmed surfaces of revolution exchange nothing: letting them changed the drawing of
-/// coverings of the BIM4LCA housing models.
+/// coverings of the BIM4LCA housing models. A Hermite surface sizes its steps by its own
+/// curvature, so two neighbours can step a shared curved edge differently: it takes and
+/// gives points with every ruled, revolved or Hermite neighbour, trimmed or not, but for a
+/// trimmed surface of revolution as above.
 fn takes(a: &FaceGrid, b: &FaceGrid) -> bool {
-    use ParametricSurface::{RuledSurf, SurfRev};
+    use ParametricSurface::{HermiteSurf, RuledSurf, SurfRev};
     let trimmed_revolution =
         |f: &FaceGrid| matches!(f.surface, SurfRev { .. }) && f.loops.is_some();
     if trimmed_revolution(b) {
         return matches!(a.surface, SurfRev { .. }) && a.loops.is_none();
     }
     if trimmed_revolution(a) {
-        return b.loops.is_none() && matches!(b.surface, RuledSurf { .. } | SurfRev { .. });
+        return b.loops.is_none()
+            && matches!(
+                b.surface,
+                RuledSurf { .. } | SurfRev { .. } | HermiteSurf { .. }
+            );
     }
     match (&a.surface, &b.surface) {
         (RuledSurf { .. }, RuledSurf { .. }) => a.loops.is_none() || b.loops.is_none(),
-        (RuledSurf { .. } | SurfRev { .. }, RuledSurf { .. } | SurfRev { .. }) => true,
+        (
+            RuledSurf { .. } | SurfRev { .. } | HermiteSurf { .. },
+            RuledSurf { .. } | SurfRev { .. } | HermiteSurf { .. },
+        ) => true,
         _ => false,
     }
 }
@@ -937,7 +949,7 @@ const SEAM_TAKEN: usize = 10_000;
 /// face still meshes.
 const SEAM_GRID_POINTS: usize = 2_000_000;
 
-/// The connected group of ruled faces and surfaces of revolution that `fi` exchanges with
+/// The connected group of ruled, revolved and Hermite faces that `fi` exchanges with
 /// (`takes`, either way), and the points each takes: every face takes what each neighbour it
 /// takes from draws along their shared edge, the neighbour's own takings included, until no
 /// face takes a new point, so that the faces of a chain (a revolution, a ruled face, a revolution) or of
@@ -947,8 +959,8 @@ const SEAM_GRID_POINTS: usize = 2_000_000;
 fn seam_group(g: &ObjectGraph, fi: usize) -> Result<std::collections::BTreeMap<usize, SeamExtras>> {
     use crate::native_saved_mesh::pointer;
     use std::collections::BTreeMap;
-    // a face's grid without the exchange, or `None` when it is no ruled face or surface of
-    // revolution or has no grid
+    // a face's grid without the exchange, or `None` when it is no ruled, revolved or Hermite
+    // face or has no grid
     let mut grids: BTreeMap<usize, Option<FaceGrid>> = BTreeMap::new();
     let grid_of = |grids: &mut BTreeMap<usize, Option<FaceGrid>>, face: usize| -> bool {
         grids
@@ -958,7 +970,7 @@ fn seam_group(g: &ObjectGraph, fi: usize) -> Result<std::collections::BTreeMap<u
                 let surface = pointer(g, face, surface).ok()??;
                 if !matches!(
                     g.objects.get(surface)?.class_name.as_str(),
-                    "RuledSurf" | "SurfRev"
+                    "RuledSurf" | "SurfRev" | "HermiteSurf"
                 ) {
                     return None;
                 }
