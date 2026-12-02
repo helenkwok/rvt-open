@@ -376,12 +376,17 @@ SOURCE_DATE_EPOCH=1700000000 rvt-ifc model.rvt -o model.ifc
 
 ### Compare with Revit's own export
 
-rvt-open writes IFC4 in metres, with the project at Revit's internal origin:
-`IfcSite` at the identity placement, no latitude or longitude, and no
-`IfcMapConversion`. A Revit export made with shared coordinates or a
-survey point therefore sits elsewhere in a federated model; one made with
-Revit's built-in "IFC4 Reference View" setup and its default coordinate base
-is the closer comparison (not yet checked on a Revit seat). Then:
+rvt-open writes IFC4 in metres. Where the file's site is read, `IfcSite`
+carries its latitude and longitude as Revit's export writes them, and the
+context its `IfcMapConversion`; under `--convention revit` (the default) the
+site stands at the internal origin's shared position relative to the survey
+point, turned to true north, as Revit's "IFC4 Reference View" export places
+it, and under `--convention open` at the internal origin with true north
+turned. `rvt-info model.rvt --site` reports the site (latitude, longitude,
+and the internal origin's position and turn in shared coordinates), so you
+can see where a Revit export made on other coordinates will sit; and
+`tools/re/site_vs_ifc.py ours.ifc revit-export.ifc` compares the two files'
+sites without printing their values. Then:
 
 ```bash
 rvt-ifc model.rvt -o ours.ifc --diagnostics ours.diagnostics.json --anonymize

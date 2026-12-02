@@ -135,6 +135,7 @@ real      regression_fixes
 real      project_corpus_smoke
 real      proxy_ports
 real      railing_type
+real      ramp_flight_sets
 real      ramp_flight_volume
 real      ramp_flights
 real      cylinder_trim_loops
@@ -161,6 +162,7 @@ real      schema_bbox_marker
 real      schema_registry_catalogs
 real      segment_length
 real      serial_number
+real      site_location
 real      space_common
 real      space_containment
 real      space_types

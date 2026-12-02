@@ -887,11 +887,23 @@ struct Report<'a> {
     /// (`PartAtom::family_types`); absent when it has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     family_types: Option<Vec<crate::part_atom::FamilyType>>,
+    /// The project's site (`RevitFile::site_location`), only when asked for
+    /// (`rvt-info --site`): absent otherwise or when the file holds none; with
+    /// `redact`, the marker [`crate::site::REDACTED`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    site: Option<serde_json::Value>,
 }
 
 /// `rvt-info <file> --json` without the trailing newline: release, build,
 /// basic file info and document identity.
 pub fn info_json(rf: &mut RevitFile, redact: bool) -> anyhow::Result<String> {
+    info_json_with_site(rf, redact, false)
+}
+
+/// `rvt-info <file> --json`, with `site` as `--site`: the project's site is
+/// read and added as `site` (the marker [`crate::site::REDACTED`] under
+/// `redact`). Without `site` the file's site is not read.
+pub fn info_json_with_site(rf: &mut RevitFile, redact: bool, site: bool) -> anyhow::Result<String> {
     // Lossy summarise — tolerates partial parses (missing PartAtom,
     // unreadable class inventory) and reports whatever identity was found.
     let mut summary = rf.summarize_lossy()?.value;
@@ -909,10 +921,16 @@ pub fn info_json(rf: &mut RevitFile, redact: bool) -> anyhow::Result<String> {
         .as_ref()
         .and_then(|atom| atom.family_types().ok())
         .filter(|types| !types.is_empty());
+    let site = match (site.then(|| rf.site_location()).flatten(), redact) {
+        (None, _) => None,
+        (Some(_), true) => Some(serde_json::Value::String(crate::site::REDACTED.into())),
+        (Some(site), false) => Some(serde_json::to_value(site)?),
+    };
     Ok(serde_json::to_string_pretty(&Report {
         summary: &summary,
         document: document.as_ref(),
         family_types,
+        site,
     })?)
 }
 

@@ -285,6 +285,8 @@ mod project_count_fixtures;
 mod proxy_ports;
 #[path = "../railing_type.rs"]
 mod railing_type;
+#[path = "../ramp_flight_sets.rs"]
+mod ramp_flight_sets;
 #[path = "../ramp_flight_volume.rs"]
 mod ramp_flight_volume;
 #[path = "../ramp_flights.rs"]
@@ -365,6 +367,8 @@ mod sheet_drawings;
 mod sheet_listing;
 #[path = "../sheet_view.rs"]
 mod sheet_view;
+#[path = "../site_location.rs"]
+mod site_location;
 #[path = "../skipped_members.rs"]
 mod skipped_members;
 #[path = "../space_common.rs"]

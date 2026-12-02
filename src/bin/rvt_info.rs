@@ -25,7 +25,8 @@ use std::process::ExitCode;
         rvt-info projects/ -f csv > inventory.csv   the same inventory as a spreadsheet\n  \
         rvt-info a.rvt b.rfa --json                 one JSON record per file\n  \
         rvt-info model.rvt --extract-preview thumb.png\n  \
-        rvt-info model.rvt --links                  linked and imported files (Manage Links)"
+        rvt-info model.rvt --links                  linked and imported files (Manage Links)\n  \
+        rvt-info model.rvt --site                   the project's site (latitude, longitude, shared coordinates)"
 )]
 struct Cli {
     /// Revit files and/or folders. Folders are searched recursively for
@@ -74,6 +75,13 @@ struct Cli {
     /// everything read, each placement's whole transform included.
     #[arg(long, conflicts_with = "extract_preview")]
     links: bool,
+
+    /// Also read and print the project's site: its latitude and longitude, and
+    /// where its internal coordinates sit in its shared ones (single file, text
+    /// or `--json`). Off by default: a real project's site gives its building's
+    /// address away. With `--redact`, the site is replaced by its marker.
+    #[arg(long, conflicts_with = "links")]
+    site: bool,
 }
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +127,11 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
     }
     if cli.extract_preview.is_some() {
         anyhow::bail!("--extract-preview needs exactly one file");
+    }
+    if cli.site {
+        anyhow::bail!(
+            "--site reads one file's site: give exactly one file, with text or JSON output"
+        );
     }
     let files = collect_files(&cli.paths, !cli.no_recurse)?;
     if files.is_empty() {
@@ -210,7 +223,9 @@ fn report_one(cli: &Cli, format: Format) -> anyhow::Result<()> {
     let mut rf = RevitFile::open(path)?;
     // Shared with rvt-wasm's `info`.
     let json = if format == Format::Json {
-        Some(rvt::convert::info_json(&mut rf, cli.redact)?)
+        Some(rvt::convert::info_json_with_site(
+            &mut rf, cli.redact, cli.site,
+        )?)
     } else {
         None
     };
@@ -260,6 +275,9 @@ fn report_one(cli: &Cli, format: Format) -> anyhow::Result<()> {
         family_types.as_deref(),
         cli.show_classes,
     );
+    if cli.site {
+        print_site(rf.site_location().as_ref(), cli.redact);
+    }
     if cli.all_classes {
         let names = rf.class_names()?;
         println!("\n=== all class names ({}) ===", names.len());
@@ -268,6 +286,28 @@ fn report_one(cli: &Cli, format: Format) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+fn print_site(site: Option<&rvt::site::SiteLocation>, redact: bool) {
+    let Some(site) = site else {
+        return;
+    };
+    println!("\n=== site ===");
+    if redact {
+        println!("{}", rvt::site::REDACTED);
+        return;
+    }
+    println!("name:      {}", site.name.as_deref().unwrap_or("-"));
+    println!("latitude:  {:.6}°", site.latitude_degrees);
+    println!("longitude: {:.6}°", site.longitude_degrees);
+    let [east, north, elevation] = site.internal_origin_in_shared_feet;
+    println!(
+        "internal origin in shared coordinates: {east:.4} ft east, {north:.4} ft north, elevation {elevation:.4} ft"
+    );
+    println!(
+        "internal x axis: turned {:.6}° from the shared x axis",
+        site.internal_x_axis_turn_degrees
+    );
 }
 
 fn redact_summary(s: &mut rvt::reader::Summary) {

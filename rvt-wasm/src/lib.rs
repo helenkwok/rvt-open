@@ -952,6 +952,9 @@ struct ConvertOpts {
     counts: bool,
     /// rvt-info `--redact`.
     redact: bool,
+    /// rvt-info `--site`: add the project's site to `info` (off by default:
+    /// a real project's site gives its building's address away).
+    site: bool,
     /// Refuse, before converting, a file the browser build cannot hold
     /// (default true). `false` tries anyway.
     size_check: Option<bool>,
@@ -1322,7 +1325,10 @@ pub fn links_json(bytes: &js_sys::Uint8Array) -> Result<String, JsValue> {
 pub fn info(bytes: &js_sys::Uint8Array, options: JsValue) -> Result<String, JsValue> {
     let p = parse_opts(options)?;
     let mut rf = open(bytes)?;
-    Ok(rvt::convert::info_json(&mut rf, p.raw.redact).map_err(err_str)? + "\n")
+    Ok(
+        rvt::convert::info_json_with_site(&mut rf, p.raw.redact, p.raw.site).map_err(err_str)?
+            + "\n",
+    )
 }
 
 fn set(obj: &js_sys::Object, key: &str, value: &JsValue) -> Result<(), JsValue> {
@@ -1748,7 +1754,9 @@ fn convert_all_with(
     let wants_any = |sink: &dyn Sink, keys: &[&str]| keys.iter().any(|k| sink.wants(k));
     tick("file info")?;
     if sink.wants("info_json") {
-        let info = rvt::convert::info_json(&mut rf, p.raw.redact).map_err(err_str)? + "\n";
+        let info = rvt::convert::info_json_with_site(&mut rf, p.raw.redact, p.raw.site)
+            .map_err(err_str)?
+            + "\n";
         emit(sink, "info_json", Out::Text(info))?;
     }
     // The exporter runs once: the schedule reads its model as exported, the

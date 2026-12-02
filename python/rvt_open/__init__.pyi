@@ -209,6 +209,16 @@ class RevitFile:
         can't be parsed.
         """
 
+    def site_location_json(self) -> Optional[str]:
+        """The project's site as a JSON string, as ``rvt-info --site
+        --json`` gives it: ``name``, ``latitude_degrees``,
+        ``longitude_degrees``, ``internal_origin_in_shared_feet`` (east,
+        north, elevation) and ``internal_x_axis_turn_degrees``. A real
+        project's site gives its building's address away: keep it out of
+        shared output. ``None`` for a family or a file whose site is not
+        read.
+        """
+
     def basic_file_info_json_strict(self) -> str:
         """``basic_file_info_json()``, raising ``ValueError`` where it
         returns ``None``: the stream is missing or does not parse.

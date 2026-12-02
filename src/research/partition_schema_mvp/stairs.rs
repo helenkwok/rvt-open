@@ -633,7 +633,20 @@ pub(super) fn attach_railing_lengths(
         element
             .fields
             .push((RAMP_CONTAINER_FIELD.into(), InstanceField::Bool(true)));
+        if let Some(width) = element
+            .id
+            .and_then(|id| records.ramp_widths.get(&u64::from(id)).copied())
+        {
+            element.fields.push((
+                RAMP_WIDTH_FIELD.into(),
+                InstanceField::Float {
+                    value: width,
+                    size: 8,
+                },
+            ));
+        }
     }
+    attach_container_ramp_materials(rf, revit_version, &records, products);
     let whole_of = |element: &DecodedElement| {
         element.fields.iter().find_map(|(name, value)| match value {
             InstanceField::ElementId { id, .. } if name == AGGREGATE_WHOLE_FIELD => Some(*id),
@@ -676,6 +689,64 @@ pub(super) fn attach_railing_lengths(
                 AGGREGATE_WHOLE_FIELD.into(),
                 InstanceField::ElementId { tag: 0, id: stair },
             ));
+        }
+    }
+}
+
+/// Give each container ramp the material its type names
+/// ([`crate::native_stairs::RailingRecords::ramp_materials`]): its flight takes
+/// it with the body ([`crate::ifc::ramp_flights`]), as Revit's export gives
+/// each flight its type's material, and `<Unnamed>` where the type sets none.
+/// A material whose name was not read gives nothing, and a ramp that already
+/// has a type material keeps it. A plain ramp is left as it is.
+fn attach_container_ramp_materials(
+    rf: &mut RevitFile,
+    revit_version: u32,
+    records: &crate::native_stairs::RailingRecords,
+    products: &mut [DecodedElement],
+) {
+    let materials: BTreeMap<u32, Option<u64>> = products
+        .iter()
+        .filter_map(|element| element.id)
+        .filter(|id| records.container_ramps.contains(&u64::from(*id)))
+        .filter_map(|id| Some((id, *records.ramp_materials.get(&u64::from(id))?)))
+        .collect();
+    if materials.is_empty() {
+        return;
+    }
+    let names = if materials.values().any(Option::is_some) {
+        crate::elem_table::parse_records(rf)
+            .map(|records| crate::elem_table::declared_ids(&records))
+            .ok()
+            .and_then(|declared| {
+                crate::partition_materials::scan_material_names(rf, revit_version, &declared).ok()
+            })
+            .unwrap_or_default()
+    } else {
+        Default::default()
+    };
+    for element in products.iter_mut() {
+        let Some(material) = element.id.and_then(|id| materials.get(&id)) else {
+            continue;
+        };
+        if element
+            .fields
+            .iter()
+            .any(|(name, _)| name == TYPE_MATERIAL_FIELD)
+        {
+            continue;
+        }
+        let name = match material {
+            None => Some(crate::partition_type_materials::UNNAMED_MATERIAL.to_string()),
+            Some(id) => u32::try_from(*id)
+                .ok()
+                .and_then(|id| names.get(&id))
+                .cloned(),
+        };
+        if let Some(name) = name {
+            element
+                .fields
+                .push((TYPE_MATERIAL_FIELD.into(), InstanceField::String(name)));
         }
     }
 }

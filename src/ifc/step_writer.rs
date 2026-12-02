@@ -6006,21 +6006,22 @@ fn format_real(x: f64) -> String {
     }
 }
 
-/// Decimal degrees as an `IfcCompoundPlaneAngleMeasure`: every part carries
-/// the angle's sign.
+/// Decimal degrees as an `IfcCompoundPlaneAngleMeasure`, as Revit's export
+/// writes it: degrees, minutes, seconds and millionths of a second, each cut
+/// toward zero and each carrying the angle's sign. Equal to Revit's export on
+/// the 27 public reference models, where rounding to the nearest millionth
+/// differed from it by one millionth of a second on 20 of them. The steps stay
+/// in this order: rearranged, a floating-point cut can land on the other side
+/// of a boundary.
 fn compound_angle(degrees: f64) -> String {
     let sign = if degrees < 0.0 { -1 } else { 1 };
-    let micro = (degrees.abs() * 3_600_000_000.0).round() as i64;
-    let (d, rest) = (micro / 3_600_000_000, micro % 3_600_000_000);
-    let (m, rest) = (rest / 60_000_000, rest % 60_000_000);
-    let (sec, millionths) = (rest / 1_000_000, rest % 1_000_000);
-    format!(
-        "({},{},{},{})",
-        sign * d,
-        sign * m,
-        sign * sec,
-        sign * millionths
-    )
+    let a = degrees.abs();
+    let d = a.trunc();
+    let m = ((a - d) * 60.0).trunc();
+    let sec = (((a - d) * 60.0 - m) * 60.0).trunc();
+    let millionths = ((((a - d) * 60.0 - m) * 60.0 - sec) * 1e6).trunc();
+    let [d, m, sec, millionths] = [d, m, sec, millionths].map(|part| sign * part as i64);
+    format!("({d},{m},{sec},{millionths})")
 }
 
 /// Whether `body`, an entity's attribute list, holds a number formatted from

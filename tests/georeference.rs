@@ -60,7 +60,9 @@ fn nordic_housing_terrain_carries_its_georeference_and_set_names_everywhere() {
     let step = write_step_graph(&graph);
     assert!(step.contains("IFCPROJECTEDCRS('EPSG:3879','ETRS89 / ETRS-GK25FIN'"));
     assert!(step.contains("IFCMAPCONVERSION("));
-    assert!(step.contains(".ELEMENT.,(62,29,30,144653),(27,47,16,875916),102.108,"));
+    // Revit's export writes the same latitude and longitude, each part cut
+    // toward zero (rounding gave 875916 millionths of a second).
+    assert!(step.contains(".ELEMENT.,(62,29,30,144653),(27,47,16,875915),102.108,"));
     let ctx = step
         .lines()
         .find(|l| l.contains("IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model'"))

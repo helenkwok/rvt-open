@@ -213,6 +213,57 @@
           }
         }
       }
+    },
+    "site": {
+      "description": "A project's site (RevitFile::site_location), only with rvt-info --site; absent without it or when the file holds none. With --site and --redact, the marker '<redacted: site location>'.",
+      "anyOf": [
+        {
+          "type": "string",
+          "const": "<redacted: site location>"
+        },
+        {
+          "type": "object",
+          "required": [
+            "name",
+            "latitude_degrees",
+            "longitude_degrees",
+            "internal_origin_in_shared_feet",
+            "internal_x_axis_turn_degrees"
+          ],
+          "properties": {
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "latitude_degrees": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "longitude_degrees": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            },
+            "internal_origin_in_shared_feet": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 3,
+              "maxItems": 3
+            },
+            "internal_x_axis_turn_degrees": {
+              "type": "number",
+              "minimum": -180,
+              "maximum": 180
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
     }
   },
   "$defs": {
