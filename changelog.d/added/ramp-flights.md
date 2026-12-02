@@ -7,4 +7,4 @@
   `IfcRamp`, as in Revit's export. The step runs in the shared conversion,
   so IFC, IFCX and glTF from the CLI, Python, the MCP server and WebAssembly
   all carry the flight. The plain side rests on one project (the BIM4LCA
-  office), and the flight's own property sets are not written yet.
+  office).

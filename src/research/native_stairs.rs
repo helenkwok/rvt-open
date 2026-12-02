@@ -954,6 +954,56 @@ pub struct RailingRecords {
     /// not how many flights: Snowdon's 832422 has two runs and is one flight in
     /// Revit's export, holding three solids, the one multi-run ramp read.
     pub container_ramps: BTreeSet<u64>,
+    /// The width each ramp among those asked for holds in its own parameter
+    /// values ([`RAMP_WIDTH_PARAMETER`]), feet, where it holds one above zero.
+    pub ramp_widths: BTreeMap<u64, f64>,
+    /// The material each ramp among those asked for takes from its type, the
+    /// `RampAttributes` record its `m_rampAttrId` names
+    /// ([`RAMP_MATERIAL_PARAMETER`]): the material's ElementId, or `None` where
+    /// the type sets none. A ramp whose type was not read is absent.
+    pub ramp_materials: BTreeMap<u64, Option<u64>>,
+}
+
+/// The built-in parameter a `Ramp` record's `ParamValueSetDouble` holds the
+/// ramp's width under, feet. Revit's IFC4 export writes it as the width of the
+/// ramp's flight (`Qto_RampFlightBaseQuantities.Width`): 1,500 mm on the
+/// housing's four flights without terrain and 1,000 mm on the other 16, equal
+/// on all 20 flights of the twelve BIM4LCA models.
+pub const RAMP_WIDTH_PARAMETER: i64 = -1007204;
+
+/// The built-in parameter a ramp type's (`RampAttributes`) record holds its
+/// material under, in its `ParamValueSetElementId`: a material's ElementId, or
+/// -1 where the type sets none. Revit's IFC4 export gives each ramp flight
+/// exactly its type's material, and `<Unnamed>` where the type holds -1: all 22
+/// flights of the twelve BIM4LCA models and Snowdon Towers Architectural.
+pub const RAMP_MATERIAL_PARAMETER: i64 = -1008308;
+
+/// The value a record's `ParamValueSet*` object holds for the built-in
+/// parameter `parameter`, as `read` gives it.
+fn parameter_value<T>(
+    record: &crate::native_document::Record,
+    set_class: &str,
+    parameter: i64,
+    read: impl Fn(&Fv) -> Option<T>,
+) -> Option<T> {
+    record
+        .graph
+        .as_ref()?
+        .objects
+        .iter()
+        .find(|o| o.class_name == set_class)?
+        .fields
+        .get("m_paramSet")?
+        .as_array()?
+        .iter()
+        .find_map(|value| {
+            let id = value
+                .get("m_paramId")?
+                .get("m_id")?
+                .get("m_id64")?
+                .as_i64()?;
+            if id == parameter { read(value) } else { None }
+        })
 }
 
 /// The stair of each railing in `railings` that belongs to one
@@ -978,12 +1028,33 @@ pub fn railing_records(
         return Ok(records);
     }
     let mut held: BTreeMap<u64, (u64, u64)> = BTreeMap::new();
+    let mut ramp_types: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut type_materials: BTreeMap<u64, i64> = BTreeMap::new();
     let options = Options {
         selected_ids: railings.union(ramps).copied().collect(),
+        // The ramps' types are read in the same pass: their ids are not known
+        // before the ramps are.
+        selected_classes: if ramps.is_empty() {
+            BTreeSet::new()
+        } else {
+            ["RampAttributes".to_string()].into()
+        },
         ..Options::default()
     };
     extract_graphs(rf, &options, |record| {
         let id = record.identity.element_id;
+        if record.class_name.as_deref() == Some("RampAttributes") {
+            let material = parameter_value(
+                &record,
+                "ParamValueSetElementId",
+                RAMP_MATERIAL_PARAMETER,
+                |v| v.get("m_value")?.get("m_id")?.get("m_id64")?.as_i64(),
+            );
+            if let Some(material) = material {
+                type_materials.insert(id, material);
+            }
+            return Ok(());
+        }
         if ramps.contains(&id) {
             let ramp = record
                 .graph
@@ -996,6 +1067,18 @@ pub fn railing_records(
             };
             if runs.is_some_and(|runs| !runs.is_empty() && runs.iter().all(two_sided)) {
                 records.container_ramps.insert(id);
+            }
+            let width =
+                parameter_value(&record, "ParamValueSetDouble", RAMP_WIDTH_PARAMETER, |v| {
+                    number(v, "m_value")
+                })
+                .filter(|width| width.is_finite() && *width > 0.0);
+            if let Some(width) = width {
+                records.ramp_widths.insert(id, width);
+            }
+            if let Some(ramp_type) = ramp.and_then(|ramp| element_id(&ramp.fields, "m_rampAttrId"))
+            {
+                ramp_types.insert(id, ramp_type);
             }
             return Ok(());
         }
@@ -1019,6 +1102,13 @@ pub fn railing_records(
         }
         Ok(())
     })?;
+    for (ramp, ramp_type) in &ramp_types {
+        if let Some(material) = type_materials.get(ramp_type) {
+            records
+                .ramp_materials
+                .insert(*ramp, u64::try_from(*material).ok().filter(|id| *id > 0));
+        }
+    }
     if held.is_empty() {
         return Ok(records);
     }

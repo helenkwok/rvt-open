@@ -281,6 +281,8 @@ mod project_count_fixtures;
 mod proxy_ports;
 #[path = "../railing_type.rs"]
 mod railing_type;
+#[path = "../ramp_flight_sets.rs"]
+mod ramp_flight_sets;
 #[path = "../ramp_flight_volume.rs"]
 mod ramp_flight_volume;
 #[path = "../ramp_flights.rs"]
