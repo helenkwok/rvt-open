@@ -60,11 +60,16 @@
 # Revit export, so nothing else is measured on it.
 # SAMPLE_DIR does the same for Autodesk's sample projects (.rvt), adding the
 # export's diagnostics.json, rvt-ifc.log and ifc.sha256 (hashed as a model's
-# is) under OUT_DIR/sample-<file>/. When
-# PROBE_PAIR_RELEASE names a release, the probe also runs on each sample of
-# another release and the same project saved by that one, the sample first,
-# into probe-pair.txt, ending with its exit status: the cross-release
-# comparisons.
+# is) under OUT_DIR/sample-<file>/. A MEASURE_MODELS pattern that names
+# samples (one starting `sample-`, matched against the folder each is written
+# to, sample-<year>-<file>) keeps only the samples it matches; a sample left
+# out is neither exported nor probed. A filter with no such pattern, such as
+# "-" or reference models alone, keeps every sample in SAMPLE_DIR. No probe
+# runs on a sample whose site position stays out of the output (the Snowdon
+# Towers samples). When PROBE_PAIR_RELEASE names a release, the probe also
+# runs on each sample of another release and the same project saved by that
+# one, the sample first, into probe-pair.txt, ending with its exit status:
+# the cross-release comparisons.
 # When MEASURE_CACHE_DIR names a directory, a scorer or schema step whose every
 # input is as it was in an earlier run takes that run's output
 # (tools/ci/measure-cache.py, docs/maintaining.md); its `<step> cached` line
@@ -181,6 +186,26 @@ wanted_model() { # name
   for pattern in "${MODEL_PATTERNS[@]}"; do
     # shellcheck disable=SC2254 # each is a pattern
     case "$1" in $pattern) return 0 ;; esac
+  done
+  return 1
+}
+# A sample by its folder's name, sample-<year>-<file>, and only by the
+# patterns that name samples, so "-" or reference models alone keep them all.
+SAMPLE_PATTERNS=()
+for pattern in "${MODEL_PATTERNS[@]}"; do
+  case "$pattern" in sample-*) SAMPLE_PATTERNS+=("$pattern") ;; esac
+done
+wanted_sample() { # sample
+  local name pattern
+  name=$(basename "$(sample_dir "$1")")
+  for pattern in "${SKIP_PATTERNS[@]}"; do
+    # shellcheck disable=SC2254 # each is a pattern
+    case "$name" in $pattern) return 1 ;; esac
+  done
+  [ "${#SAMPLE_PATTERNS[@]}" -gt 0 ] || return 0
+  for pattern in "${SAMPLE_PATTERNS[@]}"; do
+    # shellcheck disable=SC2254 # each is a pattern
+    case "$name" in $pattern) return 0 ;; esac
   done
   return 1
 }
@@ -628,13 +653,34 @@ probe_family() { # probe family
   dir=$(family_dir "$2")
   probe "$1" "$dir" "$(probe_out "$dir" probe "$1")" "$2"
 }
+# Samples whose site position stays out of the output: a probe prints whatever
+# it reads of a file, its site included, and a run cannot be trusted to leave
+# them out by its filter, so no probe runs on them. They are still exported and
+# scored as every sample is.
+# An array, expanded quoted, so a pattern is never globbed against the files
+# in the working directory before the case statement matches it.
+PRIVATE_POSITION_SAMPLES=("*-snowdon_towers_sample_*")
+private_position() { # sample
+  local pattern
+  for pattern in "${PRIVATE_POSITION_SAMPLES[@]}"; do
+    # shellcheck disable=SC2254 # each is a pattern
+    case "$(basename "$1" .rvt)" in $pattern) return 0 ;; esac
+  done
+  return 1
+}
 probe_sample() { # probe sample
   local sample="$2" dir copy
   dir=$(sample_dir "$sample")
+  if private_position "$sample"; then
+    printf "probe: not run on this sample, whose site position stays out of the output\nexit 0\n" \
+      > "$(probe_out "$dir" probe "$1")"
+    return 0
+  fi
   probe "$1" "$dir" "$(probe_out "$dir" probe "$1")" "$sample" --records
   if [ -n "${PROBE_PAIR_RELEASE:-}" ] && [ "$(basename "$sample" | cut -c1-4)" != "$PROBE_PAIR_RELEASE" ]; then
     for copy in "$SAMPLE_DIR/$PROBE_PAIR_RELEASE"-*.rvt; do
-      [ -f "$copy" ] && [ "$(pair_key "$copy")" = "$(pair_key "$sample")" ] || continue
+      [ -f "$copy" ] && wanted_sample "$copy" && ! private_position "$copy" \
+        && [ "$(pair_key "$copy")" = "$(pair_key "$sample")" ] || continue
       probe "$1" "$dir" "$(probe_out "$dir" probe-pair "$1")" "$sample" "$copy"
     done
   fi
@@ -685,7 +731,7 @@ $(stat -c %s "$family")|measure_family|$family||"
 fi
 if [ -d "${SAMPLE_DIR:-}" ]; then
   for sample in "$SAMPLE_DIR"/*.rvt; do
-    [ -f "$sample" ] || continue
+    [ -f "$sample" ] && wanted_sample "$sample" || continue
     items="$items
 $(stat -c %s "$sample")|measure_sample|$sample||"
   done

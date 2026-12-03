@@ -9,7 +9,8 @@
 # Each target is a module of tests/integration/main.rs, one test binary,
 # so its tests are named <target>::<test>.
 #
-# Format: <class> <target> [skip=<test name substring>,...]
+# Format: <class> <target> [corpus=<name>,...] [skip=<substring>,...]
+#                          [local=<substring>,...] [needs:<corpus>=<substring>,...]
 #   real      reads real Revit files from the corpora and checks what the
 #             reader or exporter gives against the file or Revit's own export
 #   cli       runs the built binaries end to end
@@ -22,7 +23,18 @@
 #             hand-made malformed bytes a reader must refuse, which no
 #             real file holds
 #
+#   local     reads files or a variable that CI never provides; run only with
+#             --include-local (or RVT_INCLUDE_LOCAL=1) on a machine that has them
+#
 # `skip=` leaves out the synthetic-fixture tests inside a real-file target.
+# `corpus=` names the corpora a target reads (none; samples, the release-family
+# .rfa samples; autodesk-samples, the by-year project .rvt samples; revit2024,
+# project, nordic, r2025, sample-projects, family-2014, family-blend; default
+# none); a target whose corpora are all absent is left out rather than run to
+# skip. `local=` marks tests inside a target that are local only, and
+# `needs:<corpus>=` the tests of a target that read one of its corpora.
+# With RVT_REQUIRE_CORPUS=1, verify-real-files.sh fails on any test that
+# prints a skip line, so a check that silently read nothing cannot pass.
 #
 # One end-to-end test is not a target of that binary: the MCP server's, in its
 # crate, rvt-open-mcp/tests/mcp_stdio.rs. Its class is
