@@ -351,6 +351,79 @@ fn single_saved_plane_endpoint(
 // Refine a particular shared edge in its curved surface's parameter domain.
 // The planar side is reconstructed from the same evaluated 3D positions, not
 // from interpolation along the old polygon's chords.
+/// A plane's frame: its parameters are feet along its axes.
+struct PlaneFrame {
+    origin: [f64; 3],
+    x: [f64; 3],
+    y: [f64; 3],
+    gram: [f64; 3],
+    det: f64,
+}
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a.iter().zip(b).map(|(a, b)| a * b).sum()
+}
+impl PlaneFrame {
+    /// The plane under the face `face`.
+    fn of_face(g: &ObjectGraph, index: &PointerIndex<'_>, face: usize) -> Result<Self> {
+        let plane_index = index
+            .resolve(face, &g.objects[face].fields["m_pSurf"])?
+            .context("plane surface missing")?;
+        let plane = &g.objects[plane_index];
+        ensure!(
+            plane.class_name == "Plane",
+            "edge refinement requires a plane"
+        );
+        let origin = point::<3>(&plane.fields["m_origin"])?;
+        let x = point::<3>(&plane.fields["m_xVec"])?;
+        let y = point::<3>(&plane.fields["m_yVec"])?;
+        let gram = [dot3(x, x), dot3(x, y), dot3(y, y)];
+        let det = gram[0] * gram[2] - gram[1] * gram[1];
+        ensure!(
+            det.is_finite() && det > 1e-24,
+            "singular shared plane basis"
+        );
+        Ok(Self {
+            origin,
+            x,
+            y,
+            gram,
+            det,
+        })
+    }
+    /// The plane's parameters of `q`, which must lie on it within 1e-7 ft.
+    fn project(&self, q: [f64; 3]) -> Result<[f64; 2]> {
+        let Self {
+            origin,
+            x,
+            y,
+            gram: [xx, xy, yy],
+            det,
+        } = *self;
+        let d = std::array::from_fn(|k| q[k] - origin[k]);
+        let dx = dot3(d, x);
+        let dy = dot3(d, y);
+        let p = [(dx * yy - dy * xy) / det, (dy * xx - dx * xy) / det];
+        let residual = (0..3)
+            .map(|k| (origin[k] + p[0] * x[k] + p[1] * y[k] - q[k]).powi(2))
+            .sum::<f64>();
+        ensure!(
+            residual <= 1e-14,
+            "shared curved edge leaves adjacent plane"
+        );
+        Ok(p)
+    }
+    /// The plane's unit normal.
+    fn normal(&self) -> Option<[f64; 3]> {
+        let [x, y] = [self.x, self.y];
+        let n = [
+            x[1] * y[2] - x[2] * y[1],
+            x[2] * y[0] - x[0] * y[2],
+            x[0] * y[1] - x[1] * y[0],
+        ];
+        let length = dot3(n, n).sqrt();
+        (length > 1e-12).then(|| n.map(|c| c / length))
+    }
+}
 fn refined_plane_edge(
     g: &ObjectGraph,
     index: &PointerIndex<'_>,
@@ -392,9 +465,12 @@ fn refined_plane_edge(
     let mut shared_end = None;
     // The `u` values a trimmed curved neighbour's strips are cut at, where it has loops.
     let mut strip_u: Option<Vec<f64>> = None;
+    // The points a cylinder draws along an edge it crosses obliquely (`oblique_plane_edge`).
+    let mut oblique = None;
     let (u_values, v_values, evaluate): (Vec<f64>, Vec<f64>, SurfaceEval) = if kind == "CylSurf" {
         let profile = CylinderTessellationProfile::default();
-        let mesh = cylinder_face(g, other, profile)?;
+        let (mesh, mut plane_edges) = cylinder_face_with_plane_edges(g, other, profile)?;
+        oblique = plane_edges.remove(&edge_index);
         let cylinder = mesh
             .analytic_surface
             .context("cylinder analytic metadata missing")?;
@@ -490,42 +566,11 @@ fn refined_plane_edge(
     let axis = match (isoparametric_axis(&samples), &chord_breaks) {
         (Some(axis), _) => Some(axis),
         (None, Some(_)) => None,
+        (None, None) if oblique.is_some() => None,
         (None, None) => bail!("shared curved edge is not an isoparametric interval"),
     };
-    let plane_index = index
-        .resolve(face, &g.objects[face].fields["m_pSurf"])?
-        .context("plane surface missing")?;
-    let plane = &g.objects[plane_index];
-    ensure!(
-        plane.class_name == "Plane",
-        "edge refinement requires a plane"
-    );
-    let origin = point::<3>(&plane.fields["m_origin"])?;
-    let x = point::<3>(&plane.fields["m_xVec"])?;
-    let y = point::<3>(&plane.fields["m_yVec"])?;
-    let dot = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
-    let xx = dot(x, x);
-    let xy = dot(x, y);
-    let yy = dot(y, y);
-    let det = xx * yy - xy * xy;
-    ensure!(
-        det.is_finite() && det > 1e-24,
-        "singular shared plane basis"
-    );
-    let project_point = |q: [f64; 3]| -> Result<[f64; 2]> {
-        let d = std::array::from_fn(|k| q[k] - origin[k]);
-        let dx = dot(d, x);
-        let dy = dot(d, y);
-        let p = [(dx * yy - dy * xy) / det, (dy * xx - dx * xy) / det];
-        let residual = (0..3)
-            .map(|k| (origin[k] + p[0] * x[k] + p[1] * y[k] - q[k]).powi(2))
-            .sum::<f64>();
-        ensure!(
-            residual <= 1e-14,
-            "shared curved edge leaves adjacent plane"
-        );
-        Ok(p)
-    };
+    let frame = PlaneFrame::of_face(g, index, face)?;
+    let project_point = |q: [f64; 3]| frame.project(q);
     let project = |uv: [f64; 2]| -> Result<[f64; 2]> { project_point(evaluate(uv)?) };
     ensure!(
         samples.len() == original.len(),
@@ -549,6 +594,9 @@ fn refined_plane_edge(
         }
     };
     let Some(axis) = axis else {
+        if let Some(points) = oblique {
+            return points.into_iter().map(project).collect();
+        }
         // The edge's saved points, and a point on each span between them wherever the
         // curved face's strips cross it.
         let (breaks, surface, anchors) = chord_breaks.context("chord breaks")?;
@@ -668,8 +716,11 @@ fn ring(
     face: usize,
     li: usize,
 ) -> Result<Vec<[f64; 2]>> {
-    ring_impl(g, index, face, li, false, false)
+    ring_impl(g, index, face, li, false, false, None)
 }
+/// What a cylinder face's ring takes for one edge in place of its saved samples: given the
+/// edge, the face's side of it and those samples, the points to use, or `None` to keep them.
+type EdgePoints<'a> = &'a mut dyn FnMut(usize, usize, &[[f64; 2]]) -> Option<Vec<[f64; 2]>>;
 fn ring_impl(
     g: &ObjectGraph,
     index: &PointerIndex<'_>,
@@ -677,6 +728,7 @@ fn ring_impl(
     li: usize,
     plane: bool,
     refine: bool,
+    mut edge_points: Option<EdgePoints<'_>>,
 ) -> Result<Vec<[f64; 2]>> {
     let l = &g.objects[li];
     ensure!(
@@ -727,6 +779,9 @@ fn ring_impl(
             // the edge (a slanted or curved trim there), keep Revit's own
             // samples of the edge, which the neighbour's loop also uses.
             pts = refined_plane_edge(g, index, face, cur, side, pts.clone()).unwrap_or(pts);
+        }
+        if let Some(points) = edge_points.as_mut().and_then(|f| f(cur, side, &pts)) {
+            pts = points;
         }
         segments.push(pts);
         cur = index
@@ -949,7 +1004,7 @@ fn face_indexed(g: &ObjectGraph, index: &PointerIndex<'_>, fi: usize) -> Result<
         let mut seen = BTreeSet::new();
         loop {
             ensure!(seen.insert(li), "loop-list cycle");
-            loops.push(ring_impl(g, index, fi, li, true, refine)?);
+            loops.push(ring_impl(g, index, fi, li, true, refine, None)?);
             match index.resolve(li, &g.objects[li].fields["m_nextLoop"])? {
                 Some(next) => li = next,
                 None => break,
@@ -1119,6 +1174,17 @@ pub fn cylinder_face(
     fi: usize,
     profile: CylinderTessellationProfile,
 ) -> Result<FaceMesh> {
+    cylinder_face_with_plane_edges(g, fi, profile).map(|(mesh, _)| mesh)
+}
+/// The points a cylinder face drew along each edge it shares obliquely with a plane
+/// ([`oblique_plane_edge`]), by edge, in its parameters.
+type PlaneEdges = BTreeMap<usize, Vec<[f64; 2]>>;
+/// [`cylinder_face`], with its [`PlaneEdges`].
+fn cylinder_face_with_plane_edges(
+    g: &ObjectGraph,
+    fi: usize,
+    profile: CylinderTessellationProfile,
+) -> Result<(FaceMesh, PlaneEdges)> {
     ensure!(
         profile.chord_error.is_finite() && profile.chord_error > 0.,
         "invalid cylinder chord error"
@@ -1345,6 +1411,7 @@ pub fn cylinder_face(
     let mut vertices = Vec::new();
     let mut normals = Vec::new();
     let mut triangles = Vec::new();
+    let mut plane_edges = BTreeMap::new();
     if rectangular {
         let v_values = tessellation_axis(
             trim_min[1],
@@ -1391,7 +1458,43 @@ pub fn cylinder_face(
             }
         }
     } else {
-        let (uv, tris) = uv_strip_triangles(&loops, &u_values, profile.max_v_edge)?;
+        // Where an edge with a plane crosses the strips obliquely, both faces draw the
+        // plane's own points at the strip cuts (`oblique_plane_edge`). A ring that will not
+        // join so keeps every saved sample, on both faces.
+        let breaks = uv_strip_breaks(&loops, &u_values);
+        let cylinder = AnalyticCylinder {
+            center,
+            radius,
+            x_vec,
+            y_vec,
+            z_vec,
+            orient_flag: orient,
+            u_range,
+            v_range,
+        };
+        let mut planned = Vec::new();
+        let mut li = loop_index;
+        let joined = loop {
+            let mut plan = |edge: usize, side: usize, samples: &[[f64; 2]]| {
+                let points =
+                    oblique_plane_edge(g, &index, edge, side, samples, &breaks, &cylinder)?;
+                plane_edges.insert(edge, points.clone());
+                Some(points)
+            };
+            match ring_impl(g, &index, fi, li, false, false, Some(&mut plan)) {
+                Ok(points) => planned.push(points),
+                Err(_) => break false,
+            }
+            match index.resolve(li, &g.objects[li].fields["m_nextLoop"])? {
+                Some(next) => li = next,
+                None => break true,
+            }
+        };
+        if !joined {
+            plane_edges.clear();
+            planned = loops.clone();
+        }
+        let (uv, tris) = uv_strip_triangles(&planned, &u_values, profile.max_v_edge)?;
         ensure!(
             uv.len() <= MAX_GRID_VERTICES,
             "cylinder tessellation grid too large"
@@ -1405,7 +1508,7 @@ pub fn cylinder_face(
         }
         ensure!(!triangles.is_empty(), "empty cylinder trim");
     }
-    Ok(FaceMesh {
+    let mesh = FaceMesh {
         face_index: fi,
         face_tag: face.fields["m_GInfo"]["m_tag"].as_i64().unwrap_or(-1),
         render_style_id: crate::native_metadata::identifier(&face.fields["m_renderStyleId"])?,
@@ -1424,7 +1527,8 @@ pub fn cylinder_face(
             v_range,
         }),
         trim_uv,
-    })
+    };
+    Ok((mesh, plane_edges))
 }
 /// Tessellate one Face on a `ConeSurf`. The surface is
 /// `center + v (cos a z + sin a (cos u x + sin u y))`, `a` = `m_halfAngle`:
@@ -1559,12 +1663,9 @@ pub(crate) type UvTriangles = (Vec<[f64; 2]>, Vec<[u32; 3]>);
 /// the area between the 1st and 2nd, 3rd and 4th... of them is a trapezoid,
 /// split along v where it is taller than `max_v`. The u grid
 /// bounds the chord error on a curved surface.
-pub(crate) fn uv_strip_triangles(
-    loops: &[Vec<[f64; 2]>],
-    u_grid: &[f64],
-    max_v: f64,
-) -> Result<UvTriangles> {
-    ensure!(max_v.is_finite() && max_v > 0., "invalid v edge");
+/// The `u` values [`uv_strip_triangles`] cuts its strips at: every loop point's, and the
+/// grid's inside the loops.
+fn uv_strip_breaks(loops: &[Vec<[f64; 2]>], u_grid: &[f64]) -> Vec<f64> {
     let mut breaks: Vec<f64> = loops.iter().flatten().map(|p| p[0]).collect();
     let (lo, hi) = breaks
         .iter()
@@ -1574,6 +1675,114 @@ pub(crate) fn uv_strip_triangles(
     breaks.extend(u_grid.iter().copied().filter(|u| *u > lo && *u < hi));
     breaks.sort_by(f64::total_cmp);
     breaks.dedup_by(|a, b| (*a - *b).abs() <= 1e-12);
+    breaks
+}
+/// The points a cylinder face and the plane beside it both draw along their shared `edge`,
+/// in the cylinder's parameters, where the edge crosses the cylinder's strips obliquely:
+/// its saved samples, with a point on the analytic intersection of the plane and the
+/// cylinder at each strip cut `breaks` between two of them. Without them the cylinder cuts
+/// the edge's chords straight in its parameters, off the plane, and the plane keeps only
+/// the samples. `None` (both keep the saved samples) unless the neighbour is a plane, the
+/// edge runs one way in `u` over less than half a turn, every sample of both faces is one
+/// point on the plane (as [`refined_plane_edge`] checks) and every new point lies in the
+/// cylinder's envelope.
+fn oblique_plane_edge(
+    g: &ObjectGraph,
+    index: &PointerIndex<'_>,
+    edge_index: usize,
+    side: usize,
+    samples: &[[f64; 2]],
+    breaks: &[f64],
+    cylinder: &AnalyticCylinder,
+) -> Option<Vec<[f64; 2]>> {
+    let (&first, &last) = (samples.first()?, samples.last()?);
+    let direction = (last[0] - first[0]).signum();
+    if isoparametric_axis(samples).is_some()
+        || (last[0] - first[0]).abs() >= std::f64::consts::PI
+        || samples
+            .windows(2)
+            .any(|p| direction * (p[1][0] - p[0][0]) <= 1e-12)
+    {
+        return None;
+    }
+    let edge = &g.objects[edge_index];
+    let faces = edge.fields["m_pFace"].as_array()?;
+    let other = index.resolve(edge_index, faces.get(1 - side)?).ok()??;
+    let frame = PlaneFrame::of_face(g, index, other).ok()?;
+    let normal = frame.normal()?;
+    let curve_point = |[u, v]: [f64; 2]| -> [f64; 3] {
+        let (s, c) = u.sin_cos();
+        std::array::from_fn(|k| {
+            cylinder.center[k]
+                + cylinder.radius * (c * cylinder.x_vec[k] + s * cylinder.y_vec[k])
+                + v * cylinder.z_vec[k]
+        })
+    };
+    let ends = edge.fields["m_firstAndLastEdgePnts"].as_array()?;
+    let interior = edge.fields["m_interiorEdgePnts"].as_array()?;
+    let [start, end] = ends else {
+        return None;
+    };
+    let on_plane = std::iter::once(start)
+        .chain(interior)
+        .chain(std::iter::once(end))
+        .map(|p| point::<2>(&p["uv"][1 - side]).ok())
+        .collect::<Option<Vec<_>>>()?;
+    if on_plane.len() != samples.len()
+        || samples.iter().zip(&on_plane).any(|(uv, saved)| {
+            !frame
+                .project(curve_point(*uv))
+                .is_ok_and(|p| close(p, *saved))
+        })
+    {
+        return None;
+    }
+    let slope = dot3(cylinder.z_vec, normal);
+    if slope.abs() < 1e-7 {
+        return None;
+    }
+    // The plane through the cylinder's line at `u`, as `v`.
+    let crossing = |u: f64| -> [f64; 2] {
+        let p = curve_point([u, 0.]);
+        let offset: [f64; 3] = std::array::from_fn(|k| p[k] - frame.origin[k]);
+        [u, -dot3(offset, normal) / slope]
+    };
+    let mut out = vec![first];
+    let mut added = false;
+    for pair in samples.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let (lo, hi) = (a[0].min(b[0]), a[0].max(b[0]));
+        let start = breaks.partition_point(|u| *u <= lo + 1e-12);
+        let stop = breaks.partition_point(|u| *u < hi - 1e-12);
+        let mut inside = breaks[start..stop.max(start)]
+            .iter()
+            .map(|&u| crossing(u))
+            .filter(|q| !close(*q, a) && !close(*q, b))
+            .collect::<Vec<_>>();
+        for q in &inside {
+            if !q[1].is_finite()
+                || q[1] < cylinder.v_range[0] - 1e-7
+                || q[1] > cylinder.v_range[1] + 1e-7
+            {
+                return None;
+            }
+        }
+        if direction < 0. {
+            inside.reverse();
+        }
+        added |= !inside.is_empty();
+        out.extend(inside);
+        out.push(b);
+    }
+    added.then_some(out)
+}
+pub(crate) fn uv_strip_triangles(
+    loops: &[Vec<[f64; 2]>],
+    u_grid: &[f64],
+    max_v: f64,
+) -> Result<UvTriangles> {
+    ensure!(max_v.is_finite() && max_v > 0., "invalid v edge");
+    let breaks = uv_strip_breaks(loops, u_grid);
     ensure!(breaks.len() >= 2, "degenerate trim");
     let edges: Vec<([f64; 2], [f64; 2])> = loops
         .iter()
