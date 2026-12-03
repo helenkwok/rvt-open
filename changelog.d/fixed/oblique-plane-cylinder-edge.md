@@ -10,4 +10,7 @@
   export, 459 bodies change and every one has fewer open edges (1,714,883
   to 1,653,663 in the 19 models that change); the bodies within 1% and
   0.01% of Revit's volume and within 0.01 and 0.001 ft of its surface stay
-  the same, no body changes its source, and export time is unchanged.
+  the same, no body changes its source, and export time is unchanged. On
+  Autodesk's 105 samples from 2014 to 2027, 2,508 bodies change in the 84
+  models scored against the earlier export, each with fewer open edges, by
+  at most 0.0025 ft and 0.19% of their volume.
