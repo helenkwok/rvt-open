@@ -95,10 +95,14 @@ Python wheel builds, with the full platform matrix reserved for pushes to
 end: against real Revit files and Revit's own exports, through the built
 CLIs, and by the contract checks that keep the published claims honest.
 `tools/ci/test-targets.txt` classes every file under `tests/` as `real`,
-`cli`, `contract` or `unit`, and `tools/ci/verify-real-files.sh` runs all
-but `unit`, in CI on every OS (with the family corpus on Linux and Windows)
-and again against the project corpora in the tier-2 job. The script fails
-on a file the manifest does not class, so a new target cannot slip past.
+`cli`, `contract`, `hardening` (inputs that crashed a parser, replayed
+through the public API) or `local` (files or a variable CI never provides),
+and can declare the corpora each target reads with `corpus=`.
+`tools/ci/verify-real-files.sh` runs the targets whose corpora are present
+and leaves out `local` ones unless given `--include-local`; `--dry-run` prints
+what it would run. With `RVT_REQUIRE_CORPUS=1` it fails on any selected test
+that prints a skip line. The script fails on a file the manifest does not
+class, so a new target cannot slip past.
 Every file under `tests/` is a module of `tests/integration/main.rs`, one
 test binary, so a new file also needs its two lines there (the script fails
 without them), and its tests are named `<file>::<test>`: `cargo test --test
