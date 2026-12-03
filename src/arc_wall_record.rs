@@ -1,4 +1,5 @@
-//! Raw-byte decoder for ArcWall (tag 0x0191) partition records.
+//! Raw-byte decoder for ArcWall partition records (records opening with tag
+//! 0x0191).
 //!
 //! # Scope: **Revit 2023 only.**
 //!
@@ -6,10 +7,21 @@
 //! marker `0x07fa`, fixed header `0x00088004`, 6 f64 coords × 2) is
 //! **not** present in Revit 2024 files. On 2024 files:
 //!
-//! - ArcWall's tag drifted to `0x019c` (not `0x0191`).
+//! - The same class's tag moved to `0x019c` (not `0x0191`).
 //! - The record variant distribution at +0x10 shifted entirely;
 //!   zero records carry the 2023 `0x07fa` marker.
 //! - 2024 needs a separate decoder implementation.
+//!
+//! # Which class the tag names
+//!
+//! `0x0191` is the tag `VWall` is defined under in the Revit 2023 schema,
+//! and `0x019c` its tag in 2024 ([`crate::formats::schema_classes`], where a
+//! class's tag is its definition ordinal). `ArcWall`'s own tags are one less,
+//! `0x0190` and `0x019b`; [`crate::formats::ClassEntry::tag`] gives `ArcWall`
+//! the tag of its base, `VWall`.
+//! On `Revit_IFC5_Einhoven.rvt` (2023) every record with this envelope opens
+//! with `0x0191` and none with `0x0190`. The names in this module are kept as
+//! they are; the envelope and its decoding are unchanged.
 //!
 //! Production callers should use
 //! [`ArcWallRecord::scan_standard_for_revit_version`] instead of
@@ -54,8 +66,9 @@ use crate::le_bytes;
 use crate::walker::{WalkerLimitHit, WalkerLimits};
 use crate::{Error, Result};
 
-/// ArcWall tag on Revit 2023. On 2024 the tag drifted to `0x019c`
-/// — this constant is for 2023 decode only.
+/// The tag these records open with on Revit 2023: `VWall`'s own tag in the
+/// 2023 schema (`ArcWall`'s is `0x0190`). On 2024 that class's tag is
+/// `0x019c` — this constant is for 2023 decode only.
 pub const ARC_WALL_TAG: u16 = 0x0191;
 /// Record envelope marker for "standard" wall records.
 pub const ARC_WALL_VARIANT_STANDARD: u16 = 0x07fa;

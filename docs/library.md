@@ -52,7 +52,7 @@ What still depends on decoder work: files from before Revit 2008, which are not 
 - **One-screen teaser**: [`docs/demo/rvt-analyze-2024-teaser.txt`](demo/rvt-analyze-2024-teaser.txt) — the four highlight sections fit in one terminal screen (identity, format anchors, schema-to-data linkage, disclosure scan)
 - **Full terminal report**: [`docs/demo/rvt-analyze-2024-redacted.txt`](demo/rvt-analyze-2024-redacted.txt) — 130 lines of structured output
 - **JSON report**:    [`docs/demo/rvt-analyze-2024-redacted.json`](demo/rvt-analyze-2024-redacted.json) — machine-readable version
-- **Tag-drift heatmap**: [`docs/data/tag-drift-heatmap.svg`](data/tag-drift-heatmap.svg) — visual proof of class-ID drift across 11 Revit releases
+- **Tag-drift heatmap**: [`docs/data/tag-drift-heatmap.svg`](data/tag-drift-heatmap.svg) — the 150 classes defined earliest, with how far each one's tag moves across 11 Revit releases; every class is in [`docs/data/tag-drift-2016-2026.csv`](data/tag-drift-2016-2026.csv) (`examples/tag_drift.rs`)
 
 The `--redact` flag (on by default in every committed artifact) scrubs Windows usernames, Autodesk-internal paths, and project-ID folder names to `<redacted>` markers while preserving path shape so claims remain verifiable. Omit the flag when running privately against your own files.
 
