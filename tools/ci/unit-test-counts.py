@@ -15,12 +15,19 @@ above it), where the end-to-end targets live; `src/**/tests/`, `examples/` and `
 counted. Vendored crates (`vendor/`) are not: their tests are their authors'. A test attribute applied conditionally,
 `#[cfg_attr(<predicate>, test)]`, nested `cfg_attr` included, counts too.
 
+Python tests are counted too: a function or method whose name starts with `test` (what unittest
+and pytest collect), `async def` included, at any indent, in a tracked `.py` file outside a
+top-level `tests/` folder by the same rule. So a test beside the tools under `tools/` is counted,
+and the Python bindings' tests under `tests/python/`, which run the built wheel, are not. A check
+that runs a tool as a process or on files belongs under `tests/` too.
+
 `--write` rewrites the list from the source, but refuses to raise a number. `--base <rev>`
 also fails where the list itself holds a number above the list at <rev> (CI passes the pull
 request's base; where the base holds no list yet, the counts read from its source), so a
 raise cannot land by editing the list by hand.
 
-`--self-test` checks the attribute forms in FORMS.
+`--self-test` checks the Rust attribute forms in FORMS, the Python forms in PY_FORMS and which
+paths are counted.
 
 Usage: python3 tools/ci/unit-test-counts.py [--write] [--base <rev>] | --self-test
 """
@@ -37,6 +44,8 @@ LIST = pathlib.Path(__file__).with_name("unit-test-counts.txt")
 TEST = re.compile(r"^\s*#\[(?:[a-z_]+::)*[a-z_]*test[a-z_]*[(\]]")
 NAME = re.compile(r"(?:[a-z_]+::)*[a-z_]*test[a-z_]*\s*(?:\(|$)")
 CFG_ATTR = re.compile(r"^\s*#\[\s*cfg_attr\s*\(")
+# unittest's and pytest's default: a `def` (or `async def`) whose name starts with `test`.
+PY_TEST = re.compile(r"^\s*(?:async\s+)?def\s+test\w*\s*\(")
 
 
 RAW = re.compile(r'b?r(#*)"')
@@ -108,7 +117,7 @@ def applies_a_test(inner):
     return False
 
 
-def tests_in(text):
+def rust_tests(text):
     lines = text.splitlines()
     n, i = 0, 0
     while i < len(lines):
@@ -125,6 +134,15 @@ def tests_in(text):
             n += applies_a_test(body)
         i += 1
     return n
+
+
+def python_tests(text):
+    return sum(1 for line in text.splitlines() if PY_TEST.match(line))
+
+
+def count_in(path, text):
+    """Unit tests in `text`, read as the language of `path`."""
+    return python_tests(text) if path.endswith(".py") else rust_tests(text)
 
 
 def git(*args):
@@ -145,8 +163,8 @@ def at_revision(rev, paths):
 
 
 def source(path):
-    """Whether `path` can hold a unit test: not vendored, and not under a crate's top-level
-    `tests/` folder (a `tests` folder with no `src` above it), where the end-to-end targets
+    """Whether `path` (`.rs` or `.py`) can hold a unit test: not vendored, and not under a
+    crate's top-level `tests/` folder (a `tests` folder with no `src` above it), where the end-to-end targets
     live. A `tests` folder inside `src/` counts, and so do `examples/` and `benches/`."""
     parts = pathlib.PurePosixPath(path).parts
     folders = parts[:-1]
@@ -157,11 +175,12 @@ def source(path):
 
 def counted(rev=None):
     """Unit tests per source file, in the working tree or at revision `rev`."""
-    files = git("ls-files", "*.rs").split() if rev is None else git("ls-tree", "-r", "--name-only", rev).split()
-    files = [path for path in files if path.endswith(".rs") and source(path)]
+    # NUL-separated: a tracked path can hold spaces.
+    files = git("ls-files", "-z", "*.rs", "*.py") if rev is None else git("ls-tree", "-r", "-z", "--name-only", rev)
+    files = [path for path in files.split("\0") if path.endswith((".rs", ".py")) and source(path)]
     texts = ({path: pathlib.Path(path).read_text(encoding="utf-8") for path in files} if rev is None
              else at_revision(rev, files))
-    return {path: n for path, n in ((path, tests_in(texts[path])) for path in files) if n}
+    return {path: n for path, n in ((path, count_in(path, texts[path])) for path in files) if n}
 
 
 def listed(text=None):
@@ -193,20 +212,32 @@ FORMS = [
     ("#[cfg(test)]\n#[should_panic]\n// #[test]\n#[allow(clippy::x)]", 0),
 ]
 
+# The Python forms: (text, tests it holds).
+PY_FORMS = [
+    ("def test_a():\n    pass", 1),
+    ("class T(unittest.TestCase):\n    def test_b(self):\n        pass\n    async def test_c(self):\n        pass", 2),
+    ("def testing(x) :\n    pass\ndef test (self):", 2),
+    ("def helper_test():\ndef _test_x():\n# def test_y():\nx = 'def test_z():'\ntest_w = 1", 0),
+    ("#[test]\nfn a() {}", 0),
+]
+
 
 def self_test():
     paths = {"src/a/tests/mod.rs": True, "examples/x.rs": True, "benches/b.rs": True,
              "rvt-open-mcp/src/lib.rs": True, "tests/e2e.rs": False, "rvt-open-mcp/tests/y.rs": False,
-             "vendor/c/src/lib.rs": False}
+             "vendor/c/src/lib.rs": False, "tools/ci/test_a.py": True, "tools/a b/test_c.py": True,
+             "tests/python/test_rvt.py": False, "tests/tools/test_d.py": False, "vendor/c/test_e.py": False}
     for path, want in paths.items():
         if source(path) != want:
             print(f"::error::{path} {'should' if want else 'should not'} be counted")
             return 1
-    bad = [(text, want, tests_in(text)) for text, want in FORMS if tests_in(text) != want]
+    forms = [("x.rs", text, want) for text, want in FORMS] + [("x.py", text, want) for text, want in PY_FORMS]
+    forms.append(("x.rs", "def test_a():", 0))
+    bad = [(text, want, count_in(path, text)) for path, text, want in forms if count_in(path, text) != want]
     for text, want, got in bad:
         print(f"::error::counted {got} unit tests, not {want}, in {text!r}")
     if not bad:
-        print(f"unit test forms: {len(FORMS)} read as expected")
+        print(f"unit test forms: {len(forms)} read as expected, {len(paths)} paths")
     return 1 if bad else 0
 
 
