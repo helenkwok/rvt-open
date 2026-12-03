@@ -27,7 +27,8 @@
 #             --include-local (or RVT_INCLUDE_LOCAL=1) on a machine that has them
 #
 # `skip=` leaves out the synthetic-fixture tests inside a real-file target.
-# `corpus=` names the corpora a target reads (none, samples, revit2024,
+# `corpus=` names the corpora a target reads (none; samples, the release-family
+# .rfa samples; autodesk-samples, the by-year project .rvt samples; revit2024,
 # project, nordic, r2025, sample-projects, family-2014, family-blend; default
 # none); a target whose corpora are all absent is left out rather than run to
 # skip. `local=` marks tests inside a target that are local only, and

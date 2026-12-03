@@ -79,7 +79,7 @@ fi
 
 is_valid_corpus() {
   case "$1" in
-    none | samples | revit2024 | project | nordic | r2025 | sample-projects | family-2014 | family-blend) return 0 ;;
+    none | samples | autodesk-samples | revit2024 | project | nordic | r2025 | sample-projects | family-2014 | family-blend) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -97,17 +97,20 @@ corpus_available() {
   case "$1" in
     none) return 0 ;;
     samples)
-      # tools/ci/fetch-public-samples.sh sets RVT_AUTODESK_SAMPLES_DIR; a local
-      # checkout may name the same samples with RVT_SAMPLES_DIR.
-      [ -n "${RVT_AUTODESK_SAMPLES_DIR:-}" ] || [ -n "${RVT_SAMPLES_DIR:-}" ] \
-        || { [ -z "${RVT_SAMPLES_DIR+x}" ] && [ -d "$root/_corpus/examples/Autodesk" ]; }
+      # The release-family .rfa samples (tests/common: RVT_SAMPLES_DIR or the
+      # default checkout).
+      [ -n "${RVT_SAMPLES_DIR:-}" ] || { [ -z "${RVT_SAMPLES_DIR+x}" ] && [ -d "$root/_corpus/examples/Autodesk" ]; }
       ;;
+    autodesk-samples) [ -n "${RVT_AUTODESK_SAMPLES_DIR:-}" ] ;; # the by-year project .rvt samples
     revit2024) [ -n "${RVT_REVIT2024_SAMPLES_DIR:-}" ] ;;
     project)
       [ -n "${RVT_PROJECT_CORPUS_DIR:-}" ] || { [ -z "${RVT_PROJECT_CORPUS_DIR+x}" ] && [ -d "$root/_project_corpus/Revit" ]; }
       ;;
     nordic) [ -n "${RVT_NORDIC_LCA_DIR:-}" ] ;;
-    r2025) [ -n "${RVT_R2025_DIR:-}" ] ;;
+    r2025)
+      # As the tests' r2025_dir(): RVT_R2025_DIR, or RVT_PROJECT_CORPUS_DIR/r2025.
+      [ -n "${RVT_R2025_DIR:-}" ] || { [ -n "${RVT_PROJECT_CORPUS_DIR:-}" ] && [ -d "$RVT_PROJECT_CORPUS_DIR/r2025" ]; }
+      ;;
     sample-projects) [ -n "${RVT_SAMPLE_PROJECTS_DIR:-}" ] ;;
     family-2014) [ -n "${RVT_FAMILY_2014_DIR:-}" ] ;;
     family-blend) [ -n "${RVT_FAMILY_BLEND_DIR:-}" ] ;;
@@ -313,7 +316,7 @@ if [ "$check_only" -eq 1 ]; then
 fi
 
 avail_list=()
-for cname in none samples revit2024 project nordic r2025 sample-projects family-2014 family-blend; do
+for cname in none samples autodesk-samples revit2024 project nordic r2025 sample-projects family-2014 family-blend; do
   if corpus_available "$cname"; then
     avail_list+=("$cname")
   fi
