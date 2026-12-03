@@ -31,10 +31,12 @@ paths are counted.
 
 Usage: python3 tools/ci/unit-test-counts.py [--write] [--base <rev>] | --self-test
 """
+import io
 import pathlib
 import re
 import subprocess
 import sys
+import tokenize
 
 LIST = pathlib.Path(__file__).with_name("unit-test-counts.txt")
 # `#[test]`, the namespaced and named kinds (`#[tokio::test]`, `#[wasm_bindgen_test]`,
@@ -44,7 +46,8 @@ LIST = pathlib.Path(__file__).with_name("unit-test-counts.txt")
 TEST = re.compile(r"^\s*#\[(?:[a-z_]+::)*[a-z_]*test[a-z_]*[(\]]")
 NAME = re.compile(r"(?:[a-z_]+::)*[a-z_]*test[a-z_]*\s*(?:\(|$)")
 CFG_ATTR = re.compile(r"^\s*#\[\s*cfg_attr\s*\(")
-# unittest's and pytest's default: a `def` (or `async def`) whose name starts with `test`.
+# unittest's and pytest's default: a `def` (or `async def`) whose name starts with `test`. Used
+# only for a file the tokenizer cannot read; see python_tests.
 PY_TEST = re.compile(r"^\s*(?:async\s+)?def\s+test\w*\s*\(")
 
 
@@ -137,7 +140,21 @@ def rust_tests(text):
 
 
 def python_tests(text):
-    return sum(1 for line in text.splitlines() if PY_TEST.match(line))
+    """`def test...` in `text`, read through the tokenizer so a string's or a comment's
+    contents (an example in a docstring) are not counted. Text the tokenizer cannot read
+    falls back to the line pattern, which counts more, never fewer."""
+    skip = (tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.COMMENT)
+    n, prev = 0, None
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.NAME:
+                n += prev == "def" and tok.string.startswith("test")
+                prev = tok.string
+            elif tok.type not in skip:
+                prev = None
+    except (tokenize.TokenError, SyntaxError):
+        return sum(1 for line in text.splitlines() if PY_TEST.match(line))
+    return n
 
 
 def count_in(path, text):
@@ -219,6 +236,9 @@ PY_FORMS = [
     ("def testing(x) :\n    pass\ndef test (self):", 2),
     ("def helper_test():\ndef _test_x():\n# def test_y():\nx = 'def test_z():'\ntest_w = 1", 0),
     ("#[test]\nfn a() {}", 0),
+    ('"""Example:\n\n    def test_x():\n        pass\n"""\ns = \'\'\'\ndef test_y(): pass\'\'\'', 0),
+    ('def f():\n    """def test_z():"""\n\ndef test_real():\n    pass', 1),
+    ('x = """never closed\ndef test_a():', 1),
 ]
 
 
