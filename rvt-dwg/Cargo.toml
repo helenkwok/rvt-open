@@ -15,7 +15,7 @@ workspace = true
 [dependencies]
 # The DWG/DXF engine (MPL-2.0), used unmodified as a crates.io dependency; see NOTICE.
 # Its own defaults pull rayon for parallel decoding, which wasm cannot use.
-acadrust = { version = "=0.6.8", default-features = false }
+acadrust = { version = "=0.6.9", default-features = false }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"
 sha2 = "=0.11.3"
