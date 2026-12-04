@@ -38,7 +38,7 @@ The recovery figures on this page compare rvt-open's export with Revit's own IFC
 | Stream preview extraction | ✓ | Clean PNG, wrapper stripped |
 | `Formats/Latest` schema parse | ✓ | the whole page-stripped schema: 4,126 classes and 11,562 fields on Revit 2024, 134,794 fields across the 12 releases |
 | Field-type classification | ✓ | 2 or 3 fields per release unclassified out of 10,000 to 12,000, all listed in the CI gate (`tests/field_type_coverage.rs`); the 100% figure before covered only the first 64 KB of each schema |
-| Cross-release tag-drift table | ✓ | First public 122×11 dataset |
+| Cross-release tag-drift table | ✓ | every class's own tag in each release 2016-2026, 4,822 names × 11 releases, from the schema grammar (`examples/tag_drift.rs`); the 122-class table before it gave each class its base's tag, from the first 64 KB only |
 | Layer 5a ADocument walker | partial | Reliable on Revit 2024–2026; 2016–2023 entry-point detection pending. Real project elements come mostly from each element's partition record ([next section](#what-rvt-open-reads-from-real-projects)), merged with what this walker decodes, so its range does not limit which releases' elements are recovered |
 | Layer 5b per-class decoders | partial | **81 classes are registered in `elements::all_decoders`, each through `SimpleDecoder`**; no test exercises them (their synthesized-byte suites were deleted). Real project elements come from partition element records instead (next section); schema-field decoding of Wall/Floor/Door/Window from `Global/Latest` stays open. |
 | IFC4 STEP export — spatial tree | ✓ | `IfcProject` + `IfcSite` + `IfcBuilding` + `IfcBuildingStorey` + OmniClass classifications |

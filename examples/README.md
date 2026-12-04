@@ -34,6 +34,9 @@ cargo run --example basics_inspect -- path/to/model.rvt
   for `tools/perf_budget.py`, which measures its wall time and peak memory.
 - [`stream_evidence.rs`](stream_evidence.rs): writes page-strip evidence
   JSON for a Revit file, using the `tools/stream_evidence` harness.
+- [`tag_drift.rs`](tag_drift.rs): writes the cross-release tag table
+  (`docs/data/tag-drift-2016-2026.csv`) from one file per release, and with
+  `--svg` its heatmap (`docs/data/tag-drift-heatmap.svg`).
 
 Some of these use `rvt::research`, the unstable readers behind the
 `unstable-research` feature, which examples get automatically. Expect their
