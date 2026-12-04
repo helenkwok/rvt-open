@@ -112,8 +112,13 @@ variable is unset: the macOS and MSRV runs have no corpus.
 
 The unit tests the source still holds are counted, file by file, in
 `tools/ci/unit-test-counts.txt`, and the identity check job fails when a file
-gains one. A change that removes a unit test, or moves it to a target under
-`tests/`, lowers that file's number in the same commit; a number is never
+gains one. Python tests count too: a `def test...` in a tracked `.py` file
+outside a top-level `tests/` folder, so a test beside the tools under `tools/`
+is counted and the Python bindings' tests in `tests/python/`, which run the
+built wheel, are not. A Python check that runs a tool as a process or works on
+files is an end-to-end check and goes under `tests/` (such as `tests/tools/`),
+where it is not counted. A change that removes a unit test, or moves it to a
+target under `tests/`, lowers that file's number in the same commit; a number is never
 raised. Hand-made malformed bytes for a reader of untrusted files go in a
 `hardening` target under `tests/` (such as `tests/history_hardening.rs`), not
 in `src/`.
