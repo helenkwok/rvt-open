@@ -7,7 +7,8 @@
 //! (`RVT_REVIT_2023_DIR`, `RVT_REVIT_2024_DIR`, from the download host, see
 //! `research/autodesk-sample-projects.tsv`), whose revolutions' chord edges all go
 //! through the anchor check and which must still export whole with their Saved bodies.
-//! Skips the real files when they are absent.
+//! Skips the real files when they are absent. A plane cutting a cylinder obliquely shares
+//! the points where the cylinder's strips cross the cut (generated graph).
 
 use rvt::research::native_parameters::ObjectGraph;
 use rvt::research::native_saved_mesh::{FaceMesh, face};
@@ -294,6 +295,161 @@ fn synthetic_plane_and_revolution_share_trim_subdivision() {
             .any(|&point| distance(point, saved[0]) <= TOLERANCE);
         assert_eq!(at_end, heights[0] == 0., "{case}: revolution end moved");
     }
+}
+
+/// A plane `z = SLOPE x` cutting a unit cylinder about `z` obliquely, the two faces sharing
+/// the cut between `u` 0 and 1, saved at three samples. With `disagree`, the plane's
+/// middle sample lies 1e-5 ft off the cylinder's. Returns the graph and the saved points.
+const SLOPE: f64 = 0.5;
+const CYL_FACE: usize = 1;
+fn oblique_model(disagree: bool) -> (ObjectGraph, [[f64; 3]; 3]) {
+    const CYL: usize = 3;
+    const PLANE_LOOP: usize = 4;
+    const CYL_LOOP: usize = 5;
+    const SHARED: usize = 6;
+    const PLANE_IN: usize = 7;
+    const PLANE_OUT: usize = 8;
+    const CYL_RIGHT: usize = 9;
+    const CYL_BOTTOM: usize = 10;
+    const CYL_LEFT: usize = 11;
+    let scale = SLOPE.hypot(1.);
+    let angles = [0.0_f64, 0.4, 1.0];
+    let mut plane = angles.map(|u| [scale * u.cos(), u.sin()]);
+    if disagree {
+        plane[1][1] += 1e-5;
+    }
+    let curved = angles.map(|u| [u, SLOPE * u.cos()]);
+    let shared: [_; 3] = std::array::from_fn(|i| [plane[i], curved[i]]);
+    let objects = [
+        ("Face", face_fields(PLANE, PLANE_LOOP)),
+        ("Face", face_fields(CYL, CYL_LOOP)),
+        (
+            "Plane",
+            json!({
+                "m_origin": [0., 0., 0.], "m_xVec": [1. / scale, 0., SLOPE / scale],
+                "m_yVec": [0., 1., 0.], "m_orientFlag": true,
+            }),
+        ),
+        (
+            "CylSurf",
+            json!({
+                "m_center": [0., 0., 0.], "m_radius": 1., "m_xVec": [1., 0., 0.],
+                "m_yVec": [0., 1., 0.], "m_zVec": [0., 0., 1.], "m_orientFlag": true,
+                "m_Envelope": {"m_corners": [[0., -1.], [1., 1.]]},
+            }),
+        ),
+        ("EdgeLoop", ring_fields(PLANE_FACE, SHARED)),
+        ("EdgeLoop", ring_fields(CYL_FACE, SHARED)),
+        (
+            "Edge",
+            edge_fields(
+                [Some(PLANE_FACE), Some(CYL_FACE)],
+                [Some(PLANE_IN), Some(CYL_RIGHT)],
+                &shared,
+            ),
+        ),
+        (
+            "Edge",
+            single_sided(PLANE_FACE, PLANE_OUT, plane[2], [0., 0.]),
+        ),
+        (
+            "Edge",
+            single_sided(PLANE_FACE, PLANE_LOOP, [0., 0.], plane[0]),
+        ),
+        (
+            "Edge",
+            single_sided(CYL_FACE, CYL_BOTTOM, curved[2], [1., -1.]),
+        ),
+        (
+            "Edge",
+            single_sided(CYL_FACE, CYL_LEFT, [1., -1.], [0., -1.]),
+        ),
+        (
+            "Edge",
+            single_sided(CYL_FACE, CYL_LOOP, [0., -1.], curved[0]),
+        ),
+    ];
+    let saved = angles.map(|u| [u.cos(), u.sin(), SLOPE * u.cos()]);
+    (object_graph(objects), saved)
+}
+
+fn on_cut(p: [f64; 3]) -> bool {
+    (p[2] - SLOPE * p[0]).abs() <= TOLERANCE && (p[0].hypot(p[1]) - 1.).abs() <= TOLERANCE
+}
+
+/// The mesh's boundary segments on the cut, in order of angle, as directed point pairs.
+fn cut_chain(mesh: &FaceMesh) -> Vec<[[f64; 3]; 2]> {
+    let key = |p: [f64; 3]| p.map(|c| (c * 1e8).round() as i64);
+    let mut uses = BTreeMap::new();
+    for t in &mesh.triangles {
+        for (i, j) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+            let (a, b) = (mesh.vertices[i as usize], mesh.vertices[j as usize]);
+            if on_cut(a) && on_cut(b) {
+                let (ka, kb) = (key(a), key(b));
+                let entry = uses.entry((ka.min(kb), ka.max(kb))).or_insert((0, [a, b]));
+                entry.0 += 1;
+            }
+        }
+    }
+    let angle = |p: [f64; 3]| p[1].atan2(p[0]);
+    let mut chain: Vec<_> = uses
+        .into_values()
+        .filter(|(count, _)| *count == 1)
+        .map(|(_, ends)| ends)
+        .collect();
+    chain.sort_by(|a, b| (angle(a[0]) + angle(a[1])).total_cmp(&(angle(b[0]) + angle(b[1]))));
+    chain
+}
+
+#[test]
+fn synthetic_plane_and_oblique_cylinder_share_strip_crossings() {
+    let (graph, saved) = oblique_model(false);
+    let cylinder = face(&graph, CYL_FACE).unwrap().unwrap();
+    let plane = face(&graph, PLANE_FACE).unwrap().unwrap();
+    let curved = cut_chain(&cylinder);
+    let planar = cut_chain(&plane);
+    println!(
+        "plane segments {}, cylinder segments {}",
+        planar.len(),
+        curved.len()
+    );
+    assert!(planar.len() > 2, "the plane must take the strip crossings");
+    assert_eq!(planar.len(), curved.len());
+    let low = |s: &[[f64; 3]; 2]| {
+        if s[0][1].atan2(s[0][0]) < s[1][1].atan2(s[1][0]) {
+            (s[0], s[1], true)
+        } else {
+            (s[1], s[0], false)
+        }
+    };
+    let mut previous = saved[0];
+    for (p, c) in planar.iter().zip(&curved) {
+        let (pa, pb, pf) = low(p);
+        let (ca, cb, cf) = low(c);
+        assert!(distance(pa, ca) <= TOLERANCE && distance(pb, cb) <= TOLERANCE);
+        assert_ne!(pf, cf, "shared segment has the same traversal");
+        assert!(distance(previous, pa) <= TOLERANCE, "crack along the cut");
+        previous = pb;
+    }
+    assert!(distance(previous, saved[2]) <= TOLERANCE, "incomplete cut");
+
+    // Samples that disagree keep both faces on the saved samples: the plane draws its two
+    // chords and the cylinder adds no point on the cut.
+    let (graph, saved) = oblique_model(true);
+    let cylinder = face(&graph, CYL_FACE).unwrap().unwrap();
+    let plane = face(&graph, PLANE_FACE).unwrap().unwrap();
+    assert!(
+        plane.vertices.iter().filter(|p| on_cut(**p)).count() <= 3,
+        "a refused edge must keep the plane on its saved samples"
+    );
+    assert!(
+        cylinder
+            .vertices
+            .iter()
+            .filter(|p| on_cut(**p))
+            .all(|p| saved.iter().any(|s| distance(*p, *s) <= TOLERANCE)),
+        "a refused edge must keep the cylinder on its saved samples"
+    );
 }
 
 #[test]
