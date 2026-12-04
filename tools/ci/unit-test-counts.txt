@@ -1,5 +1,6 @@
 # Unit tests per source file: read tools/ci/unit-test-counts.py. Unit tests are banned, so a
-# number is only ever lowered, in the change that removes or moves the test.
+# number is only ever lowered, in the change that removes or moves the test. Python tests (`def test...`
+# in a tracked .py file outside a top-level tests/ folder) are counted too; none are held.
    2 daylight-rt/src/glb.rs
    1 daylight-rt/src/grid.rs
    2 daylight-rt/src/lib.rs

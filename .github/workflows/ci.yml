@@ -47,8 +47,8 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha }}
           IDENTITY_DENYLIST: ${{ secrets.IDENTITY_DENYLIST }}
           IDENTITY_FORK_PR: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
-      # Unit tests are banned: each source file's count is listed, so a file that gains one
-      # fails, and one that loses one fails until the list is lowered with it.
+      # Unit tests are banned: each source file's count is listed (Rust and the tools' Python), so
+      # a file that gains one fails, and one that loses one fails until the list is lowered with it.
       - name: Unit tests stay at their listed count
         run: |
           python3 -I tools/ci/unit-test-counts.py --self-test
