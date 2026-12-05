@@ -8,3 +8,6 @@
   records reports no progress; it reports a stage of its own. The support
   matrix gave the old release range as the reason the 2014 family's 85 of
   86 extrusions is not reproduced; 2014 is read, and it is not measured.
+  BIMcollab's Revit 2015 example no longer writes the 3 air terminals
+  Revit's export leaves out, which the release criteria and the evidence
+  page still counted; it writes 7 site elements that export does not hold.
