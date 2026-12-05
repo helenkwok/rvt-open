@@ -1,6 +1,6 @@
 ISO-10303-21;
 HEADER;
-FILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');
+FILE_DESCRIPTION(('ViewDefinition [DesignTransferView_V1.0]'),'2;1');
 FILE_NAME('Synthetic Structural Project (IFC-44).ifc','2023-11-14T22:13:20',('rvt-open'),('rvt-open contributors'),'rvt-open 0.1.0','rvt-open STEP writer','');
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
