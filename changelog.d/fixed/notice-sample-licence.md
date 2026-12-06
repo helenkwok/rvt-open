@@ -5,6 +5,7 @@
   same file, so it says the same. The viewer's demo list called those
   families "redistributable", and its privacy note offered phi-ag/rvt's MIT
   licence as covering them; it now names the same licence. The viewer site's
-  build stages the 2024 and 2026 families as gallery demos, so NOTICE, the
-  demo list and its privacy note now say the site publishes them under that
-  licence, with attribution, where NOTICE said they were not redistributed.
+  build staged the 2024 and 2026 families and published them, where NOTICE
+  says they are not redistributed. They are now marked local only: the site's
+  build leaves them out, and fails if one reaches the site. They still stage
+  from a local checkout and in the viewer's CI tests.
