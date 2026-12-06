@@ -723,6 +723,11 @@ while IFS='|' read -r name rvt ref; do
 $rank|measure_model|$name|$rvt|$ref"
 done <<< "$MODELS_LIST"
 if [ -d "${FAMILY_DIR:-}" ]; then
+  # The families the fetch could not get (tools/fetch-public-families.sh), as
+  # model names, so this side's output says they were not measured.
+  if [ -f "$FAMILY_DIR/not-fetched.txt" ]; then
+    sed 's/\.rfa$//; s/^/family-/' "$FAMILY_DIR/not-fetched.txt" >> "$OUT/not-fetched.txt"
+  fi
   for family in "$FAMILY_DIR"/*.rfa; do
     [ -f "$family" ] || continue
     items="$items
