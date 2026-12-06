@@ -758,7 +758,8 @@ fn attach_batches(
     // the beams drawn along their location line, whose base quantities
     // their saved mesh gives, whether or not the beam's own body is drawn from
     // it: that body is the extrusion of a resolved section and stays so, as a
-    // wall's does.
+    // wall's does. A framing element written as `IfcMember` is one.
+    let framing_members = model.framing_members.clone();
     let mut beam_lines: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     for (index, entity) in model.entities.iter().enumerate() {
         if wholes.contains(&index) {
@@ -777,7 +778,9 @@ fn attach_batches(
             property.name == "BodySource"
                 && matches!(&property.value, PropertyValue::Text(text) if text == BEAM_AXIS_BODY_SOURCE)
         });
-        if !ifc_type.eq_ignore_ascii_case("IFCBEAM") || !along_its_line || !scope.includes(ifc_type)
+        if framing_quantity_set(ifc_type, Some(tag.as_str()), &framing_members).is_none()
+            || !along_its_line
+            || !scope.includes(ifc_type)
         {
             continue;
         }
@@ -1210,6 +1213,7 @@ fn attach_batches(
                 &element,
                 mullion_axes.as_deref(),
                 kept_ends.as_deref(),
+                &framing_members,
                 *index,
             );
             // A body of flat faces only (no rails joined to it) has its mesh's
@@ -1674,6 +1678,7 @@ fn element_quantities(
     element: &crate::native_saved_scene::SavedElement,
     mullion_axes: Option<&BTreeMap<u32, [f64; 3]>>,
     kept_ends: Option<&BTreeMap<u32, crate::partition_schema_mvp::KeptEnds>>,
+    framing_members: &BTreeSet<u32>,
     index: usize,
 ) -> MeshQuantities {
     let IfcEntity::BuildingElement {
@@ -1718,9 +1723,18 @@ fn element_quantities(
             high - low
         })
         .filter(|height| height.is_finite() && *height > 0.0);
+    // a framing element written as `IfcMember` takes a beam's quantities
+    // from its mesh, not a mullion's.
+    let framing = framing_quantity_set(
+        &kind,
+        Some(&element.identity.element_id.to_string()),
+        framing_members,
+    );
     // the mullion's own axis, from its record, turned into the element's
     // frame as its mesh is.
-    let member = volume.filter(|_| kind == "IFCMEMBER").and_then(|_| {
+    let member = volume
+        .filter(|_| kind == "IFCMEMBER" && framing.is_none())
+        .and_then(|_| {
         let id = u32::try_from(element.identity.element_id).ok()?;
         let axis = *mullion_axes?.get(&id)?;
         let turn = rotation_radians.unwrap_or(0.0);
@@ -1757,7 +1771,7 @@ fn element_quantities(
     // a beam's mesh, where it is a closed solid of flat faces, as the prism
     // Revit's export extrudes its profile into.
     let beam = volume
-        .filter(|_| kind == "IFCBEAM")
+        .filter(|_| framing.is_some())
         .and_then(|_| beam_quantities(&vertices, &triangles));
     // a column's mesh, where it is a closed solid of flat faces, as the
     // vertical prism Revit's export extrudes its profile into.
@@ -2213,9 +2227,22 @@ fn add_mesh_volumes(
         }
     }
     for &(index, volume) in volumes {
-        let Some(IfcEntity::BuildingElement { ifc_type, .. }) = model.entities.get(index) else {
+        let Some(IfcEntity::BuildingElement {
+            ifc_type,
+            type_guid,
+            ..
+        }) = model.entities.get(index)
+        else {
             continue;
         };
+        // a framing member's volume comes with a beam's quantities
+        // ([`add_beam_quantities`]), as a beam's does.
+        if ifc_type.eq_ignore_ascii_case("IFCMEMBER")
+            && framing_quantity_set(ifc_type, type_guid.as_deref(), &model.framing_members)
+                .is_some()
+        {
+            continue;
+        }
         let (set_name, names): (&str, &[&str]) = match ifc_type.to_ascii_uppercase().as_str() {
             "IFCMEMBER" => ("Qto_MemberBaseQuantities", &["NetVolume"]),
             "IFCPLATE" => ("Qto_PlateBaseQuantities", &["NetVolume"]),
@@ -2419,6 +2446,23 @@ fn column_mesh_quantities(primitives: &[Primitive]) -> Option<ColumnQuantities> 
     column_quantities(&vertices, &triangles)
 }
 
+/// The base quantity set a framing element's mesh gives values to: a beam's
+/// `Qto_BeamBaseQuantities`, or `Qto_MemberBaseQuantities` for a framing
+/// element written as `IfcMember` (`IfcModel::framing_members`, `tag` its
+/// ElementId). `None` for any other element.
+fn framing_quantity_set(
+    ifc_type: &str,
+    tag: Option<&str>,
+    framing_members: &BTreeSet<u32>,
+) -> Option<&'static str> {
+    if ifc_type.eq_ignore_ascii_case("IFCBEAM") {
+        return Some("Qto_BeamBaseQuantities");
+    }
+    let id = tag?.parse::<u32>().ok()?;
+    (ifc_type.eq_ignore_ascii_case("IFCMEMBER") && framing_members.contains(&id))
+        .then_some("Qto_MemberBaseQuantities")
+}
+
 /// Give each beam of `found` (an index into the entities and what its mesh gives
 /// of its base quantities) the quantities Revit's export writes for it, in the
 /// base quantity set it holds or a new one, where that holds none of them:
@@ -2431,15 +2475,31 @@ fn add_beam_quantities(model: &mut IfcModel, found: &mut [(usize, BeamQuantities
         return;
     }
     found.sort_by_key(|(index, _)| *index);
+    // a framing member's go in its own set.
+    let set_of: BTreeMap<usize, &'static str> = found
+        .iter()
+        .filter_map(|(index, _)| match model.entities.get(*index) {
+            Some(IfcEntity::BuildingElement {
+                ifc_type,
+                type_guid,
+                ..
+            }) => framing_quantity_set(ifc_type, type_guid.as_deref(), &model.framing_members)
+                .map(|name| (*index, name)),
+            _ => None,
+        })
+        .collect();
     let mut held: BTreeMap<usize, usize> = BTreeMap::new();
     for (position, entity) in model.entities.iter().enumerate() {
         if let IfcEntity::ElementPropertySet { element, set } = entity {
-            if set.name == "Qto_BeamBaseQuantities" {
+            if set_of.get(element) == Some(&set.name.as_str()) {
                 held.entry(*element).or_insert(position);
             }
         }
     }
     for (index, quantities) in found.iter() {
+        let Some(&set_name) = set_of.get(index) else {
+            continue;
+        };
         let values = [
             (
                 "CrossSectionArea",
@@ -2486,7 +2546,7 @@ fn add_beam_quantities(model: &mut IfcModel, found: &mut [(usize, BeamQuantities
                 model.entities.push(IfcEntity::ElementPropertySet {
                     element: *index,
                     set: PropertySet {
-                        name: "Qto_BeamBaseQuantities".into(),
+                        name: set_name.into(),
                         properties: values
                             .into_iter()
                             .map(|(name, value)| Property {
