@@ -97,11 +97,13 @@ https://github.com/phi-ag/rvt. That repository is under the MIT
 licence; its Autodesk sample files carry their own licence,
 Creative Commons Attribution-NonCommercial-ShareAlike 3.0
 Unported (`examples/Autodesk/LICENSE` there). The sample
-family files themselves are Autodesk property; this project
-consumes them only for interoperability-verification testing and
-does not redistribute them (the phi-ag/rvt test corpus is pulled
-via LFS from their repo at `git clone` time; it is not vendored
-here).
+family files themselves are Autodesk property. This project uses
+them for interoperability-verification testing and does not commit
+them (the phi-ag/rvt test corpus is pulled via LFS from their repo
+at `git clone` time; it is not vendored here). The viewer site's
+build stages the 2024 and 2026 sample families as gallery demos
+and publishes them under that licence, with this attribution and
+non-commercially.
 
 ==============================================================================
 Test data
