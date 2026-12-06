@@ -287,6 +287,7 @@ fn synthetic_structural_ifc_has_expected_entity_counts() {
         material_layer_usages: Default::default(),
         element_type_materials: Default::default(),
         element_type_ids: Default::default(),
+        sketched_runs: Default::default(),
         family_name_rules: Default::default(),
         element_name_rules: Default::default(),
         type_property_sets: Default::default(),

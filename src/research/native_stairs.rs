@@ -256,8 +256,27 @@ pub fn native_run_shapes(
     rf: &mut RevitFile,
     runs: &BTreeSet<u64>,
 ) -> anyhow::Result<BTreeMap<u64, RunShape>> {
+    Ok(native_run_reads(rf, runs)?.0)
+}
+
+/// The run cell class of a sketched run: a `StairsRun` record's graph holds
+/// one run cell, whose class is the run's style (`StairsStraightRunCell`,
+/// `StairsSpiralRunCell`, `StairsSketchedRunCell` or `StairsWinderRunCell`).
+/// Autodesk's public exporter source (`StairsExporter.GetValidatedStairFlightType`,
+/// CLEANROOM.md source 5, cited and not quoted) names a flight by its run's
+/// style, parsed into IFC4's `IfcStairFlightTypeEnum`, which has no member for
+/// `Sketched`, so a sketched run's flight is `NOTDEFINED`.
+pub const SKETCHED_RUN_CELL: &str = "StairsSketchedRunCell";
+
+/// [`native_run_shapes`], and the runs in `runs` whose graph holds one run
+/// cell, a [`SKETCHED_RUN_CELL`], read in the same pass.
+pub fn native_run_reads(
+    rf: &mut RevitFile,
+    runs: &BTreeSet<u64>,
+) -> anyhow::Result<(BTreeMap<u64, RunShape>, BTreeSet<u64>)> {
+    let mut sketched = BTreeSet::new();
     if runs.is_empty() {
-        return Ok(BTreeMap::new());
+        return Ok((BTreeMap::new(), sketched));
     }
     let options = Options {
         selected_ids: runs.clone(),
@@ -271,6 +290,15 @@ pub fn native_run_shapes(
         let Some(graph) = record.graph.as_ref() else {
             return Ok(());
         };
+        let cells: Vec<&str> = graph
+            .objects
+            .iter()
+            .filter(|o| o.class_name.ends_with("RunCell"))
+            .map(|o| o.class_name.as_str())
+            .collect();
+        if cells == [SKETCHED_RUN_CELL] {
+            sketched.insert(record.identity.element_id);
+        }
         let treads: Vec<&Fv> = graph
             .objects
             .iter()
@@ -323,7 +351,7 @@ pub fn native_run_shapes(
         }
         Ok(())
     })?;
-    Ok(out)
+    Ok((out, sketched))
 }
 
 /// The `IfcStairTypeEnum` values [`stair_predefined_type`] gives.

@@ -5631,6 +5631,11 @@ impl StepWriter<'_> {
                             && t.tail.contains(".USERDEFINED.")
                         {
                             quoted_or_dollar(&escape(t.name.split(':').next().unwrap_or("")))
+                        } else if t.userdefined_from_notdefined {
+                            // A flight type made `USERDEFINED` from `NOTDEFINED`
+                            // states the value it was given, as Revit 27.3's
+                            // export does.
+                            "'NOTDEFINED'".into()
                         } else {
                             "$".into()
                         },
@@ -6176,6 +6181,9 @@ pub(super) struct TypeObjectPlan {
     pub tag: String,
     /// The type's `PredefinedType` token.
     pub predefined: String,
+    /// Made `USERDEFINED` from `NOTDEFINED`: its `ElementType` is
+    /// `NOTDEFINED`, the value it was given.
+    pub userdefined_from_notdefined: bool,
     pub sets: Vec<PropertySet>,
     /// The rule that inferred the family half of `name`, if one did.
     pub name_rule: Option<String>,
@@ -6224,6 +6232,7 @@ pub(super) fn type_object_plan(
         name: String,
         tail: String,
         predefined: String,
+        userdefined_from_notdefined: bool,
         global_id: Option<String>,
         first_element: u32,
         elements: Vec<usize>,
@@ -6376,12 +6385,41 @@ pub(super) fn type_object_plan(
                     .as_deref()
                     .and_then(step_enum_token)
                     .unwrap_or_else(|| "NOTDEFINED".into()),
+                userdefined_from_notdefined: false,
                 global_id,
                 first_element: element_id,
                 elements: vec![entity_idx],
                 map,
                 own_mesh,
             }),
+        }
+    }
+    // From Revit 2027 a flight type left `NOTDEFINED` is `USERDEFINED`, as
+    // Revit 27.3's export writes it, where every flight it types is a run
+    // whose native graph holds a sketched run cell; its `ElementType` is set
+    // where the type is emitted. A type with a flight of another or unread
+    // style stays `NOTDEFINED` (fail closed).
+    let element_id_of = |index: usize| match &model.entities[index] {
+        super::entities::IfcEntity::BuildingElement {
+            type_guid: Some(tag),
+            ..
+        } => tag.parse::<u32>().ok(),
+        _ => None,
+    };
+    for group in &mut type_groups {
+        if group.tail == ".NOTDEFINED."
+            && super::category_map::unnamed_type_written_userdefined(
+                &group.entity,
+                model.global_ids.revit_version,
+            )
+            && !group.elements.is_empty()
+            && group.elements.iter().all(|&index| {
+                element_id_of(index).is_some_and(|id| model.sketched_runs.contains(&id))
+            })
+        {
+            group.tail = ".USERDEFINED.".into();
+            group.predefined = "USERDEFINED".into();
+            group.userdefined_from_notdefined = true;
         }
     }
     // of a type's groups split by map, the one with the most
@@ -6457,6 +6495,7 @@ pub(super) fn type_object_plan(
             name,
             tail,
             predefined,
+            userdefined_from_notdefined,
             global_id,
             elements,
             family,
@@ -6574,6 +6613,7 @@ pub(super) fn type_object_plan(
             global_id: type_gid,
             tag,
             predefined,
+            userdefined_from_notdefined,
             sets,
             name_rule,
             elements,
@@ -6727,6 +6767,7 @@ pub(super) fn type_object_plan(
             global_id: type_gid,
             tag,
             predefined: "NOTDEFINED".into(),
+            userdefined_from_notdefined: false,
             sets,
             name_rule,
             elements: Vec::new(),
@@ -6782,6 +6823,7 @@ pub(super) fn type_object_plan(
             global_id: type_gid,
             tag: tag.clone(),
             predefined: "NOTDEFINED".into(),
+            userdefined_from_notdefined: false,
             sets: Vec::new(),
             name_rule: None,
             elements: vec![entity_idx],
