@@ -1735,39 +1735,39 @@ fn element_quantities(
     let member = volume
         .filter(|_| kind == "IFCMEMBER" && framing.is_none())
         .and_then(|_| {
-        let id = u32::try_from(element.identity.element_id).ok()?;
-        let axis = *mullion_axes?.get(&id)?;
-        let turn = rotation_radians.unwrap_or(0.0);
-        let (sin, cos) = (-turn).sin_cos();
-        let local = [
-            axis[0] * cos - axis[1] * sin,
-            axis[0] * sin + axis[1] * cos,
-            axis[2],
-        ];
-        let prism = prism_along(&vertices, &triangles, local)?;
-        // The end faces' centres in the model's frame, where mullions are
-        // compared with one another.
-        let (sin, cos) = turn.sin_cos();
-        let world = |p: [f64; 3]| {
-            [
-                origin[0] + p[0] * cos - p[1] * sin,
-                origin[1] + p[0] * sin + p[1] * cos,
-                origin[2] + p[2],
-            ]
-        };
-        let placed = Placed {
-            axis,
-            ends: prism.ends.map(|end| world(end.centre)),
-            areas: prism.ends.map(|end| end.area),
-        };
-        let kept = kept_ends.and_then(|kept| kept.get(&id).copied());
-        Some(MemberMesh {
-            index,
-            kept,
-            prism,
-            placed,
-        })
-    });
+            let id = u32::try_from(element.identity.element_id).ok()?;
+            let axis = *mullion_axes?.get(&id)?;
+            let turn = rotation_radians.unwrap_or(0.0);
+            let (sin, cos) = (-turn).sin_cos();
+            let local = [
+                axis[0] * cos - axis[1] * sin,
+                axis[0] * sin + axis[1] * cos,
+                axis[2],
+            ];
+            let prism = prism_along(&vertices, &triangles, local)?;
+            // The end faces' centres in the model's frame, where mullions are
+            // compared with one another.
+            let (sin, cos) = turn.sin_cos();
+            let world = |p: [f64; 3]| {
+                [
+                    origin[0] + p[0] * cos - p[1] * sin,
+                    origin[1] + p[0] * sin + p[1] * cos,
+                    origin[2] + p[2],
+                ]
+            };
+            let placed = Placed {
+                axis,
+                ends: prism.ends.map(|end| world(end.centre)),
+                areas: prism.ends.map(|end| end.area),
+            };
+            let kept = kept_ends.and_then(|kept| kept.get(&id).copied());
+            Some(MemberMesh {
+                index,
+                kept,
+                prism,
+                placed,
+            })
+        });
     // a beam's mesh, where it is a closed solid of flat faces, as the prism
     // Revit's export extrudes its profile into.
     let beam = volume
