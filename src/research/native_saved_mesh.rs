@@ -214,6 +214,149 @@ fn retain_boundary_points(
     Ok(())
 }
 
+/// How many edge and station pairs [`conform_used_planar_stations`] may test for one
+/// face before it keeps the triangles as they are.
+const PLANAR_STATION_PAIR_BUDGET: u64 = 1_000_000;
+
+/// Split a triangle edge that only one triangle of a planar face uses wherever a
+/// boundary point another triangle already uses lies on it. Earcut can use such a point
+/// in one triangle and leave the longer edge through it in the next, which leaves a
+/// T-junction in a closed body. No point moves or is added, the winding is kept and every
+/// new triangle has an area; `None` means nothing to split or the pair budget ran out,
+/// and an error means a split could not be proved safe. Either keeps the triangles.
+fn conform_used_planar_stations(
+    points: &[[f64; 2]],
+    plane_x: [f64; 3],
+    plane_y: [f64; 3],
+    triangles: &[[u32; 3]],
+) -> Result<Option<Vec<[u32; 3]>>> {
+    use crate::vector_math::{cross as vector_cross, dot};
+    const DISTANCE_FT: f64 = 1e-10;
+    let Some(&[u0, v0]) = points.first() else {
+        return Ok(None);
+    };
+    let mut pairs_left = PLANAR_STATION_PAIR_BUDGET;
+    let key = |a: u32, b: u32| (a.min(b), a.max(b));
+    let mut incidences = BTreeMap::<_, usize>::new();
+    for &[a, b, c] in triangles {
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            *incidences.entry(key(u, v)).or_default() += 1;
+        }
+    }
+    let boundary: Vec<_> = incidences
+        .iter()
+        .filter_map(|(&edge, &count)| (count == 1).then_some(edge))
+        .collect();
+    let stations: BTreeSet<_> = boundary.iter().flat_map(|&(a, b)| [a, b]).collect();
+    // Distances are tested in feet in the model, not in the plane's own units.
+    let positions: Vec<[f64; 3]> = points
+        .iter()
+        .map(|&[u, v]| std::array::from_fn(|k| (u - u0) * plane_x[k] + (v - v0) * plane_y[k]))
+        .collect();
+    ensure!(
+        positions.iter().flatten().all(|c| c.is_finite()),
+        "invalid planar boundary positions"
+    );
+    let by_axis: [Vec<u32>; 3] = std::array::from_fn(|axis| {
+        let mut order: Vec<_> = stations.iter().copied().collect();
+        order.sort_unstable_by(|&a, &b| {
+            positions[a as usize][axis]
+                .total_cmp(&positions[b as usize][axis])
+                .then(a.cmp(&b))
+        });
+        order
+    });
+    let local = |a: u32, b: u32| -> [f64; 3] {
+        std::array::from_fn(|axis| positions[b as usize][axis] - positions[a as usize][axis])
+    };
+    let mut splits = BTreeMap::new();
+    for (a, b) in boundary {
+        let run = local(a, b);
+        let length2 = dot(run, run);
+        if length2 <= DISTANCE_FT * DISTANCE_FT {
+            continue;
+        }
+        let limit2 = DISTANCE_FT * DISTANCE_FT * length2;
+        let margin = DISTANCE_FT * length2.sqrt();
+        // A point that near the edge lies inside its span along the edge's longest
+        // axis, so only the stations sorted into that span are tested.
+        let axis = (0..3)
+            .max_by(|&x, &y| run[x].abs().total_cmp(&run[y].abs()))
+            .unwrap_or(0);
+        let (pa, pb) = (positions[a as usize][axis], positions[b as usize][axis]);
+        let (lo, hi) = (pa.min(pb) - DISTANCE_FT, pa.max(pb) + DISTANCE_FT);
+        let first = by_axis[axis].partition_point(|&p| positions[p as usize][axis] < lo);
+        let end = by_axis[axis].partition_point(|&p| positions[p as usize][axis] <= hi);
+        let mut ordered = Vec::new();
+        for &p in &by_axis[axis][first..end] {
+            if pairs_left == 0 {
+                return Ok(None);
+            }
+            pairs_left -= 1;
+            let toward = local(a, p);
+            let along = dot(toward, run);
+            if along > margin && along < length2 - margin {
+                let off = vector_cross(toward, run);
+                if dot(off, off) <= limit2 {
+                    ordered.push((along, p));
+                }
+            }
+        }
+        if ordered.is_empty() {
+            continue;
+        }
+        ordered.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        ensure!(
+            ordered
+                .windows(2)
+                .all(|pair| pair[1].0 - pair[0].0 > margin),
+            "ambiguous coincident planar boundary stations"
+        );
+        splits.insert(
+            (a, b),
+            ordered.into_iter().map(|(_, p)| p).collect::<Vec<_>>(),
+        );
+    }
+    if splits.is_empty() {
+        return Ok(None);
+    }
+    let mut result = Vec::with_capacity(triangles.len() + splits.len());
+    for &triangle in triangles {
+        let mut pending = vec![triangle];
+        while let Some(t) = pending.pop() {
+            let Some(i) = (0..3).find(|&i| splits.contains_key(&key(t[i], t[(i + 1) % 3]))) else {
+                result.push(t);
+                continue;
+            };
+            let (a, b, c) = (t[i], t[(i + 1) % 3], t[(i + 2) % 3]);
+            let mut chain = splits
+                .remove(&key(a, b))
+                .context("planar split edge disappeared")?;
+            if a > b {
+                chain.reverse();
+            }
+            let winding =
+                cross(points[a as usize], points[b as usize], points[c as usize]).signum();
+            let mut previous = a;
+            for next in chain.into_iter().chain([b]) {
+                let signed = cross(
+                    points[previous as usize],
+                    points[next as usize],
+                    points[c as usize],
+                );
+                ensure!(
+                    signed * winding > 1e-12,
+                    "planar boundary split degenerates or reverses a triangle"
+                );
+                pending.push([previous, next, c]);
+                previous = next;
+            }
+        }
+    }
+    ensure!(splits.is_empty(), "unapplied planar boundary split");
+    Ok(Some(result))
+}
+
 /// How far, feet, a surface of revolution's end of a shared edge may lie from the plane's
 /// saved point there and still be drawn at that point (`saved_plane_anchor`).
 const PLANE_ANCHOR_LIMIT: f64 = 3.9e-4;
@@ -1257,6 +1400,11 @@ fn face_indexed(g: &ObjectGraph, index: &PointerIndex<'_>, fi: usize) -> Result<
                 cross(pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]).abs() > 1e-12
             });
             retain_boundary_points(&pts, &boundary_edges, &mut earcut_triangles)?;
+            // A split that cannot be proved safe keeps the triangles above.
+            if let Ok(Some(conformed)) = conform_used_planar_stations(&pts, x, y, &earcut_triangles)
+            {
+                earcut_triangles = conformed;
+            }
             let mut sum = 0.;
             let base = vertices.len() as u32;
             for t in &mut earcut_triangles {
