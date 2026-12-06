@@ -341,6 +341,8 @@ mod samples;
 mod saved_mesh_budget;
 #[path = "../saved_mesh_limits.rs"]
 mod saved_mesh_limits;
+#[path = "../saved_mesh_pole_and_corner.rs"]
+mod saved_mesh_pole_and_corner;
 #[path = "../saved_shared_plane_boundary.rs"]
 mod saved_shared_plane_boundary;
 #[path = "../saved_symbol_refusal.rs"]
