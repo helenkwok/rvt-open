@@ -16,8 +16,10 @@ Revit's export can write one connector several times under the same name at
 the same place (Autodesk's Revit 2026 MEP sample: 644 names, mostly on light
 fixtures). rvt-open's ports are counted by name, (ElementId, connector index), so
 a repeated connector counts once; a line before the joined ports says how many
-names repeat. The line on Revit's own joins counts each port-to-port
-connection, as before.
+names repeat. Every further copy is still compared with rvt-open's placement,
+and a line after the counts says how many copies disagree with their name's
+first copy (each is listed under the counts). The line on Revit's own joins
+counts each port-to-port connection, as before.
 
 Needs IfcOpenShell (`pip install ifcopenshell`).
 
@@ -174,6 +176,19 @@ def main():
             return rel.RelatingObject
         return None
 
+    def verdict(own, point, axis):
+        """rvt-open's placement of a port name against one copy Revit writes of it."""
+        if own is None:
+            return "not placed"
+        if math.dist(own[0], point) > TOLERANCE_FT:
+            return "elsewhere"
+        cos = sum(own[1][i] * axis[i] for i in range(3))
+        return "as" if cos > 0.99 else "opposite" if cos < -0.99 else "across"
+
+    # Every copy of a repeated name is compared: one whose verdict differs from
+    # the name's first copy is counted and listed, whatever the file order.
+    copies_differ = collections.Counter()
+
     names = collections.Counter(
         (m.group(1), int(m.group(2)))
         for m in (PORT_NAME.match(port.Name or "") for port in model.by_type("IfcDistributionPort"))
@@ -187,7 +202,7 @@ def main():
 
     joins = collections.Counter()
     joined = collections.Counter()
-    joined_seen = set()
+    joined_seen = {}
     for rel in model.by_type("IfcRelConnectsPorts"):
         pair = [rel.RelatingPort, rel.RelatedPort]
         owners = [owner(p) for p in pair]
@@ -205,10 +220,16 @@ def main():
         ] += 1
         # rvt-open's placement of the same joined port, against Revit's.
         match = PORT_NAME.match(other.Name or "")
-        if not match or (match.group(1), int(match.group(2))) in joined_seen:
+        if not match:
             continue
-        joined_seen.add((match.group(1), int(match.group(2))))
-        own = mine.get((match.group(1), int(match.group(2))))
+        name = (match.group(1), int(match.group(2)))
+        own = mine.get(name)
+        if name in joined_seen:
+            if verdict(own, op, oz) != joined_seen[name]:
+                copies_differ["joined"] += 1
+                listed.append(f"  {other.Name}: a repeated joined copy disagrees with the first against rvt-open's")
+            continue
+        joined_seen[name] = verdict(own, op, oz)
         if own is None:
             joined["not placed by rvt-open"] += 1
         elif math.dist(own[0], op) <= TOLERANCE_FT:
@@ -231,7 +252,7 @@ def main():
         if any(o is not None and o.is_a("IfcFlowSegment") for o in (owner(p) for p in pair)):
             joined_to_segment.update(p.id() for p in pair)
     unjoined = collections.Counter()
-    unjoined_seen = set()
+    unjoined_seen = {}
     for port in model.by_type("IfcDistributionPort"):
         match = PORT_NAME.match(port.Name or "")
         element = owner(port)
@@ -239,12 +260,16 @@ def main():
             continue
         if element is None or element.is_a("IfcFlowSegment"):
             continue
-        if (match.group(1), int(match.group(2))) in unjoined_seen:
-            continue
-        unjoined_seen.add((match.group(1), int(match.group(2))))
+        name = (match.group(1), int(match.group(2)))
         point, axis = place(port)
+        own = mine.get(name)
+        if name in unjoined_seen:
+            if verdict(own, point, axis) != unjoined_seen[name]:
+                copies_differ["unjoined"] += 1
+                listed.append(f"  {port.Name}: a repeated unjoined copy disagrees with the first against rvt-open's")
+            continue
+        unjoined_seen[name] = verdict(own, point, axis)
         side = "In" if port.Name.startswith("In") else "Out" if port.Name.startswith("Out") else "-"
-        own = mine.get((match.group(1), int(match.group(2))))
         if own is None:
             unjoined["not placed by rvt-open"] += 1
         elif math.dist(own[0], point) <= TOLERANCE_FT:
@@ -255,6 +280,10 @@ def main():
             unjoined["placed elsewhere"] += 1
             listed.append(f"  {port.Name}: rvt-open's unjoined port {math.dist(own[0], point):.4f} ft from Revit's")
     print("rvt-open's ports no segment's port joins: " + ", ".join(f"{k} {v}" for k, v in unjoined.most_common()))
+    print(
+        "Revit's repeated port copies that disagree with their name's first copy: "
+        f"joined {copies_differ['joined']}, unjoined {copies_differ['unjoined']}"
+    )
     for line in listed[:60]:
         print(line)
 

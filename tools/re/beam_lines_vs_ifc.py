@@ -51,6 +51,7 @@ CUT_RUN = re.compile(r"^beam (\d+) cut run (\S+)$")
 
 def read_probe(path):
     beams = {}
+    cut_runs = {}
     for line in open(path):
         line = line.strip()
         m = LINE.match(line)
@@ -76,8 +77,12 @@ def read_probe(path):
             beams[tag] = {"line": False, "attached": attached == "1", "cut": cut == "1"}
             continue
         m = CUT_RUN.match(line)
-        if m and m.group(1) in beams:
-            beams[m.group(1)]["cut_run"] = float(m.group(2))
+        if m:
+            cut_runs[m.group(1)] = float(m.group(2))
+    # A cut run may come before or after its beam's line record.
+    for tag, run in cut_runs.items():
+        if tag in beams:
+            beams[tag]["cut_run"] = run
     return beams
 
 
@@ -100,7 +105,8 @@ def equal_length(a, b, unit_feet):
 
 def axis_length(beam):
     """The length, in the export's length unit, of the curve of the beam's Axis representation (a mapped item's
-    too), read as straight segments through its points; None where it has none."""
+    too), read as straight segments through its points; None where it has none, or where an
+    `IfcIndexedPolyCurve` lists `Segments`."""
     for representation in beam.Representation.Representations if beam.Representation else ():
         if representation.RepresentationIdentifier != "Axis":
             continue
@@ -113,6 +119,9 @@ def axis_length(beam):
             if item.is_a("IfcPolyline"):
                 points = [point.Coordinates for point in item.Points]
             elif item.is_a("IfcIndexedPolyCurve"):
+                if item.Segments:
+                    # The segments define the curve (arcs, any point order): not measured here.
+                    return None
                 points = item.Points.CoordList
             elif item.is_a("IfcTrimmedCurve") and item.BasisCurve.is_a("IfcLine"):
                 return trimmed_line_length(item)
