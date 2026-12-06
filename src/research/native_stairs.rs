@@ -256,7 +256,7 @@ pub fn native_run_shapes(
     rf: &mut RevitFile,
     runs: &BTreeSet<u64>,
 ) -> anyhow::Result<BTreeMap<u64, RunShape>> {
-    Ok(native_run_reads(rf, runs)?.0)
+    Ok(native_run_reads(rf, runs)?.shapes)
 }
 
 /// The run cell class of a sketched run: a `StairsRun` record's graph holds
@@ -268,21 +268,40 @@ pub fn native_run_shapes(
 /// `Sketched`, so a sketched run's flight is `NOTDEFINED`.
 pub const SKETCHED_RUN_CELL: &str = "StairsSketchedRunCell";
 
-/// [`native_run_shapes`], and the runs in `runs` whose graph holds one run
-/// cell, a [`SKETCHED_RUN_CELL`], read in the same pass.
-pub fn native_run_reads(
-    rf: &mut RevitFile,
-    runs: &BTreeSet<u64>,
-) -> anyhow::Result<(BTreeMap<u64, RunShape>, BTreeSet<u64>)> {
-    let mut sketched = BTreeSet::new();
+/// What [`native_run_reads`] reads in its one pass over a file's stair runs.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct RunReads {
+    /// The shapes [`native_run_shapes`] gives, by run.
+    pub shapes: BTreeMap<u64, RunShape>,
+    /// The runs in the selection whose graph holds one run cell, a
+    /// [`SKETCHED_RUN_CELL`].
+    pub sketched: BTreeSet<u64>,
+    /// Every run record of the file, by the stair its `m_stairsId` names,
+    /// with the number of segments of its path (`m_oPathSegments`) where its
+    /// one run cell is a [`SKETCHED_RUN_CELL`], else `None`. On all 91 stairs
+    /// with flights of the 15 models with a Revit export that hold stairs, the
+    /// runs naming a stair are the flights Revit's export aggregates under it,
+    /// by Tag; a stair's own record does not list its runs
+    /// (`m_runsAndLandings` is empty on all 103 read).
+    pub runs_of_stair: BTreeMap<u64, BTreeMap<u64, Option<usize>>>,
+}
+
+/// [`native_run_shapes`], the runs in `runs` whose graph holds one run cell,
+/// a [`SKETCHED_RUN_CELL`], and every run record's stair and path segments
+/// ([`RunReads::runs_of_stair`]), read in the same pass.
+pub fn native_run_reads(rf: &mut RevitFile, runs: &BTreeSet<u64>) -> anyhow::Result<RunReads> {
+    let mut reads = RunReads::default();
     if runs.is_empty() {
-        return Ok((BTreeMap::new(), sketched));
+        return Ok(reads);
     }
     let options = Options {
         selected_ids: runs.clone(),
+        // Every run record, not only the decoded ones: the exporter types a
+        // stair from all of its runs.
+        selected_classes: ["StairsRun".to_string()].into(),
         ..Options::default()
     };
-    let mut out = BTreeMap::new();
     extract_graphs(rf, &options, |record| {
         if record.class_name.as_deref() != Some("StairsRun") {
             return Ok(());
@@ -296,8 +315,30 @@ pub fn native_run_reads(
             .filter(|o| o.class_name.ends_with("RunCell"))
             .map(|o| o.class_name.as_str())
             .collect();
-        if cells == [SKETCHED_RUN_CELL] {
-            sketched.insert(record.identity.element_id);
+        let sketched_cell = cells == [SKETCHED_RUN_CELL];
+        if let Some(stair) = graph
+            .objects
+            .first()
+            .and_then(|root| element_id(&root.fields, "m_stairsId"))
+        {
+            let segments = graph
+                .objects
+                .iter()
+                .find(|o| sketched_cell && o.class_name == SKETCHED_RUN_CELL)
+                .and_then(|cell| cell.fields.get("m_oPathSegments"))
+                .and_then(Fv::as_array)
+                .map(<[Fv]>::len);
+            reads
+                .runs_of_stair
+                .entry(stair)
+                .or_default()
+                .insert(record.identity.element_id, segments);
+        }
+        if !runs.contains(&record.identity.element_id) {
+            return Ok(());
+        }
+        if sketched_cell {
+            reads.sketched.insert(record.identity.element_id);
         }
         let treads: Vec<&Fv> = graph
             .objects
@@ -338,7 +379,7 @@ pub fn native_run_reads(
                     return Ok(());
                 }
             }
-            out.insert(
+            reads.shapes.insert(
                 record.identity.element_id,
                 RunShape {
                     run_type: *run_type,
@@ -351,7 +392,7 @@ pub fn native_run_reads(
         }
         Ok(())
     })?;
-    Ok((out, sketched))
+    Ok(reads)
 }
 
 /// The `IfcStairTypeEnum` values [`stair_predefined_type`] gives.

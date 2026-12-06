@@ -5632,7 +5632,7 @@ impl StepWriter<'_> {
                         {
                             quoted_or_dollar(&escape(t.name.split(':').next().unwrap_or("")))
                         } else if t.userdefined_from_notdefined {
-                            // A flight type made `USERDEFINED` from `NOTDEFINED`
+                            // A flight or stair type made `USERDEFINED` from `NOTDEFINED`
                             // states the value it was given, as Revit 27.3's
                             // export does.
                             "'NOTDEFINED'".into()
@@ -6406,16 +6406,24 @@ pub(super) fn type_object_plan(
         } => tag.parse::<u32>().ok(),
         _ => None,
     };
+    // The same for a stair type every stair of which has no run the exporter
+    // counts as a flight (`IfcModel::stairs_without_flights`).
     for group in &mut type_groups {
+        let typed = if group.entity.eq_ignore_ascii_case("IFCSTAIRTYPE") {
+            &model.stairs_without_flights
+        } else {
+            &model.sketched_runs
+        };
         if group.tail == ".NOTDEFINED."
             && super::category_map::unnamed_type_written_userdefined(
                 &group.entity,
                 model.global_ids.revit_version,
             )
             && !group.elements.is_empty()
-            && group.elements.iter().all(|&index| {
-                element_id_of(index).is_some_and(|id| model.sketched_runs.contains(&id))
-            })
+            && group
+                .elements
+                .iter()
+                .all(|&index| element_id_of(index).is_some_and(|id| typed.contains(&id)))
         {
             group.tail = ".USERDEFINED.".into();
             group.predefined = "USERDEFINED".into();

@@ -253,6 +253,12 @@ pub struct IfcModel {
     /// for a flight type all of whose flights are such runs.
     #[serde(default)]
     pub sketched_runs: std::collections::BTreeSet<u32>,
+    /// The ElementIds of the stairs with no run Revit's exporter counts as a
+    /// flight, every run being sketched on a path of more than one segment:
+    /// the type writer takes the Revit 2027 `USERDEFINED` step for a stair
+    /// type only where every stair it types is one.
+    #[serde(default)]
+    pub stairs_without_flights: std::collections::BTreeSet<u32>,
     /// The rule that inferred a type's family name, by the type's ElementId
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub family_name_rules: std::collections::BTreeMap<u32, String>,
@@ -1565,6 +1571,7 @@ impl Exporter for PlaceholderExporter {
             element_type_materials: Default::default(),
             element_type_ids: Default::default(),
             sketched_runs: Default::default(),
+            stairs_without_flights: Default::default(),
             family_name_rules: Default::default(),
             element_name_rules: Default::default(),
             type_entity_sets: Default::default(),
@@ -2038,6 +2045,7 @@ fn export_rvt_doc_reporting(
         container_ramps,
         ramp_flight_widths,
         sketched_runs,
+        stairs_without_flights,
     ) = append_production_walker_elements(
         rf,
         &mut entities,
@@ -2316,6 +2324,7 @@ fn export_rvt_doc_reporting(
         container_ramps,
         ramp_flight_widths,
         sketched_runs,
+        stairs_without_flights,
     })
 }
 
@@ -5819,6 +5828,7 @@ type WalkerElementData = (
     std::collections::BTreeSet<usize>,
     std::collections::BTreeMap<usize, f64>,
     std::collections::BTreeSet<u32>,
+    std::collections::BTreeSet<u32>,
 );
 
 fn append_production_walker_elements(
@@ -5877,10 +5887,12 @@ fn append_production_walker_elements(
             append.container_ramps,
             append.ramp_flight_widths,
             append.sketched_runs,
+            append.stairs_without_flights,
         ));
     }
     // A tuple of more than 12 has no Default of its own.
     Ok((
+        Default::default(),
         Default::default(),
         Default::default(),
         Default::default(),
@@ -8430,6 +8442,7 @@ mod tests {
             element_type_materials: BTreeMap::new(),
             element_type_ids: BTreeMap::new(),
             sketched_runs: Default::default(),
+            stairs_without_flights: Default::default(),
             family_name_rules: BTreeMap::new(),
             element_name_rules: BTreeMap::new(),
             material_constituent_sets: Vec::new(),
