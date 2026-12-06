@@ -67,8 +67,8 @@ pub struct TypedProductionAppend {
     pub element_type_materials: BTreeMap<u32, Vec<String>>,
     /// Each element's type, by ElementId.
     pub element_type_ids: BTreeMap<u32, u32>,
-    /// The ElementIds of the framing elements written as `IfcMember`
-    /// ([`framing_sets`]).
+    /// The ElementIds of the Structural Framing elements written as
+    /// `IfcMember`.
     pub framing_members: std::collections::BTreeSet<u32>,
     /// The rule that inferred a type's family name, by the type's ElementId
     pub family_name_rules: BTreeMap<u32, String>,
