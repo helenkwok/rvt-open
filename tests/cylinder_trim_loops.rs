@@ -141,4 +141,26 @@ fn synthetic_crossings_with_no_union_to_draw_are_refused() {
     let second = vec![[1., 3.5], [3., 3.5], [3., 2.8], [1., 2.2]];
     let error = strip_area(&[outer, first, second], 0.3, 4.).unwrap_err();
     assert_eq!(error.to_string(), "trim loops cross inside a strip");
+    // Two loops apart at both sides of the one strip but crossing at u = 0.5.
+    let first = vec![[0., 0.], [1., 2.], [1., 3.], [0., 1.]];
+    let second = vec![[0., 2.], [1., 0.], [1., 1.], [0., 3.]];
+    let error = strip_area(&[first, second], 1., 1.).unwrap_err();
+    assert_eq!(error.to_string(), "trim loops cross");
+}
+
+#[test]
+fn synthetic_a_boundary_with_thousands_of_holes_in_a_row_is_within_the_crossing_budget() {
+    // Strips where a hole has no span cost nothing to compare.
+    let n = 2300;
+    let end = f64::from(2 * n + 1);
+    let mut loops = vec![rectangle([0., 0.], [end, 2.], false)];
+    for k in 0..n {
+        let u = f64::from(2 * k);
+        loops.push(rectangle([u + 0.5, 0.5], [u + 1.5, 1.5], true));
+    }
+    let area = strip_area(&loops, end, end).unwrap();
+    assert!(
+        (area - (2. * end - f64::from(n))).abs() < 1e-6,
+        "area {area}"
+    );
 }

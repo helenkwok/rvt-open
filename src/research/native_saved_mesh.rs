@@ -980,9 +980,9 @@ fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
 /// the axis and every `u` gives the same point (a dome, a half-dome, a rounded end, whose
 /// trim loop steps along it between two edges whose `u` differ). Only a surface of
 /// revolution qualifies, and only a run along `u` (the same `v` at both ends): every point
-/// of the run is then the profile's point at that `v` turned about the axis, so all lie
-/// within twice its distance from the axis, which must be under `POLE_JOIN`. A seam (the
-/// profile away from the axis) is not a pole.
+/// of the run is then the profile's point at that `v` turned about the axis, so any two lie
+/// within twice its greatest distance from the axis, which must be under `POLE_JOIN`. A seam
+/// (the profile away from the axis) is not a pole.
 fn pole_between(
     surface: &crate::native_parametric_surface::ParametricSurface,
     p: [f64; 2],
@@ -1000,10 +1000,14 @@ fn pole_between(
     surface.evaluate(p[0], p[1])?;
     surface.evaluate(q[0], q[1])?;
     let at = profile.eval(p[1]);
-    // `x (a cos u - b sin u) + y (a sin u + b cos u)` lies within `(|x| + |y|) hypot(a, b)`
-    // of the axis, whatever `u`.
-    let off_axis = at[0].hypot(at[1]) * (dot3(*x, *x).sqrt() + dot3(*y, *y).sqrt());
-    Ok(2. * off_axis < POLE_JOIN)
+    // `x (a cos u - b sin u) + y (a sin u + b cos u)` is `p cos u + q sin u` with
+    // `p = a x + b y`, `q = a y - b x`: its greatest length over `u` is the root of the
+    // larger eigenvalue of the Gram matrix of `p` and `q`.
+    let pv: [f64; 3] = std::array::from_fn(|k| at[0] * x[k] + at[1] * y[k]);
+    let qv: [f64; 3] = std::array::from_fn(|k| at[0] * y[k] - at[1] * x[k]);
+    let (pp, qq, pq) = (dot3(pv, pv), dot3(qv, qv), dot3(pv, qv));
+    let reach = (0.5 * (pp + qq) + (0.25 * (pp - qq).powi(2) + pq * pq).sqrt()).sqrt();
+    Ok(2. * reach < POLE_JOIN)
 }
 
 /// Two ends of a cylinder face's ring edges this close along the surface, in feet, are one
@@ -2119,6 +2123,15 @@ fn crossing_loops(
             let (b0, b1) = (pick(b[0]), pick(b[1]));
             shares |= a1.min(b1) - a0.max(b0) > STRIP_TOL;
             inside |= b0 <= a0 + STRIP_TOL && a1 <= b1 + STRIP_TOL;
+            // Apart at both sides but in the other order at each: they meet inside.
+            let order = |c: fn(StripCrossing) -> f64| {
+                (
+                    c(a[1]) <= c(b[0]) + STRIP_TOL,
+                    c(b[1]) <= c(a[0]) + STRIP_TOL,
+                )
+            };
+            let ((below0, above0), (below1, above1)) = (order(|c| c.1), order(|c| c.2));
+            shares |= (below0 && above1) || (above0 && below1);
         }
         (shares, inside)
     };
@@ -2135,7 +2148,8 @@ fn crossing_loops(
                 }
             }
             let (si, sj) = (spans[i].as_deref().unwrap(), spans[j].as_deref().unwrap());
-            work = work.saturating_add(2 * (si.len() * sj.len()).max(1));
+            // Only spans on both sides are compared; an empty one is outside the other.
+            work = work.saturating_add(2 * si.len() * sj.len());
             ensure!(
                 work <= CROSSING_WORK_BUDGET,
                 "trim crossing budget exceeded"

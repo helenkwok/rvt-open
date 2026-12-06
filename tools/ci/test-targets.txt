@@ -150,7 +150,7 @@ real      railing_type
 real      ramp_flight_sets
 real      ramp_flight_volume
 real      ramp_flights
-real      cylinder_trim_loops skip=synthetic_a_boundary_with_three_separate_holes_is_covered_less_the_holes,synthetic_overlapping_cutouts_are_cut_as_their_union,synthetic_cutouts_that_overlap_where_no_single_strip_shows_it_are_cut_as_their_union,synthetic_crossings_with_no_union_to_draw_are_refused
+real      cylinder_trim_loops skip=synthetic_a_boundary_with_thousands_of_holes_in_a_row_is_within_the_crossing_budget,synthetic_a_boundary_with_three_separate_holes_is_covered_less_the_holes,synthetic_overlapping_cutouts_are_cut_as_their_union,synthetic_cutouts_that_overlap_where_no_single_strip_shows_it_are_cut_as_their_union,synthetic_crossings_with_no_union_to_draw_are_refused
 real      geometry_invariants
 real      door_window_wall_negative
 real      reference_values
@@ -167,7 +167,7 @@ real      saved_mesh_budget
 real      saved_mesh_limits
 real      saved_shared_plane_boundary skip=synthetic_plane_and_revolution_share_trim_subdivision,synthetic_plane_and_oblique_cylinder_share_strip_crossings
 real      hermite_surface_samples
-real      saved_mesh_pole_and_corner
+real      saved_mesh_pole_and_corner corpus=autodesk-samples,revit2024 needs:autodesk-samples=rac_basic_hanging_fireplace_is_drawn_from_its_saved_mesh_on_every_save needs:revit2024=snowdon_faucet_is_drawn_and_roof_and_bleachers_keep_the_planes_corners
 real      saved_symbol_refusal
 real      scan_limits
 real      revit_property_sets
