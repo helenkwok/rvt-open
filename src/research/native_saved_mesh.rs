@@ -412,6 +412,10 @@ impl PlaneFrame {
         );
         Ok(p)
     }
+    /// The model point at `p` in the plane's coordinates.
+    fn point(&self, p: [f64; 2]) -> [f64; 3] {
+        std::array::from_fn(|k| self.origin[k] + p[0] * self.x[k] + p[1] * self.y[k])
+    }
     /// The plane's unit normal.
     fn normal(&self) -> Option<[f64; 3]> {
         let [x, y] = [self.x, self.y];
@@ -576,18 +580,33 @@ fn refined_plane_edge(
         samples.len() == original.len(),
         "shared edge sample count mismatch"
     );
+    // The ends the plane keeps its own saved point at: the shared end, and an end the
+    // curved face draws on the plane but off the plane's saved corner (`corner_anchor`).
+    let last = samples.len() - 1;
+    let mut anchored = [shared_end == Some(0), shared_end == Some(last)];
     for (i, (uv, expected)) in samples.iter().zip(&original).enumerate() {
         if shared_end == Some(i) {
             continue;
         }
-        ensure!(
-            close(project(*uv)?, *expected),
-            "shared edge surface samples disagree"
-        );
+        if close(project(*uv)?, *expected) {
+            continue;
+        }
+        let end = if i == 0 {
+            Some(0)
+        } else {
+            (i == last).then_some(1)
+        };
+        match end {
+            Some(end) if corner_anchor(&*evaluate, *uv, frame.point(*expected))? => {
+                anchored[end] = true;
+            }
+            _ => bail!("shared edge surface samples disagree"),
+        }
     }
-    // A sample's point on the plane: the plane's own at the shared end.
+    let is_anchored = |i: usize| (i == 0 && anchored[0]) || (i == last && anchored[1]);
+    // A sample's point on the plane: the plane's own at an anchored end.
     let on_plane = |i: usize| -> Result<[f64; 2]> {
-        if shared_end == Some(i) {
+        if is_anchored(i) {
             Ok(original[i])
         } else {
             project(samples[i])
@@ -668,14 +687,86 @@ fn refined_plane_edge(
     if start[axis] > end[axis] {
         values.reverse();
     }
+    let count = values.len();
     values
         .into_iter()
-        .map(|t| {
+        .enumerate()
+        .map(|(k, t)| {
+            // The first and last values are the edge's ends.
+            if k == 0 && is_anchored(0) {
+                return Ok(original[0]);
+            }
+            if k + 1 == count && is_anchored(last) {
+                return Ok(original[last]);
+            }
             let mut uv = start;
             uv[axis] = t;
             project(uv)
         })
         .collect()
+}
+/// Whether the plane keeps its own saved corner `own` at an end of an edge it shares with
+/// a curved face, where the curved face's end sample `uv` lies on the plane but not at that
+/// corner. It does where the two are at most `PLANE_ANCHOR_LIMIT` apart and the gap runs
+/// along the curve the faces meet on, not across it: `own` lies on the curved surface to
+/// within a tenth of the gap, so the faces differ only in where along that curve the edge
+/// ends (a plane's corner rounded differently from the curved face's). A gap across that
+/// curve is refused.
+fn corner_anchor(
+    evaluate: &dyn Fn([f64; 2]) -> Result<[f64; 3]>,
+    uv: [f64; 2],
+    own: [f64; 3],
+) -> Result<bool> {
+    let apart = dist3(evaluate(uv)?, own);
+    if apart > PLANE_ANCHOR_LIMIT {
+        return Ok(false);
+    }
+    Ok(surface_distance(evaluate, uv, own).is_ok_and(|off| off <= apart / 10.))
+}
+/// How far `target` lies from a curved surface near `uv`: Gauss-Newton steps from `uv` to
+/// the surface point nearest it, tangents by central differences (one-sided where `uv` is
+/// at a bound of the surface's parameters, and a step that would leave them ends the
+/// steps). Meant for a target within a small gap of the surface point at `uv`; one the
+/// steps do not reach is as far as the last step left it.
+fn surface_distance(
+    evaluate: &dyn Fn([f64; 2]) -> Result<[f64; 3]>,
+    mut uv: [f64; 2],
+    target: [f64; 3],
+) -> Result<f64> {
+    const H: f64 = 1e-6;
+    for _ in 0..8 {
+        let p = evaluate(uv)?;
+        let r: [f64; 3] = std::array::from_fn(|k| target[k] - p[k]);
+        let tangent = |k: usize| -> Result<[f64; 3]> {
+            let (mut lo, mut hi) = (uv, uv);
+            lo[k] -= H;
+            hi[k] += H;
+            let (a, b, span) = match (evaluate(lo), evaluate(hi)) {
+                (Ok(a), Ok(b)) => (a, b, 2. * H),
+                (Ok(a), Err(_)) => (a, p, H),
+                (Err(_), Ok(b)) => (p, b, H),
+                (Err(e), Err(_)) => return Err(e),
+            };
+            Ok(std::array::from_fn(|j| (b[j] - a[j]) / span))
+        };
+        let (du, dv) = (tangent(0)?, tangent(1)?);
+        let (a, b, c) = (dot3(du, du), dot3(du, dv), dot3(dv, dv));
+        let det = a * c - b * b;
+        if !det.is_finite() || det <= 1e-24 {
+            break;
+        }
+        let (ru, rv) = (dot3(du, r), dot3(dv, r));
+        let step = [(c * ru - b * rv) / det, (a * rv - b * ru) / det];
+        let next = [uv[0] + step[0], uv[1] + step[1]];
+        if evaluate(next).is_err() {
+            break;
+        }
+        uv = next;
+        if step[0].hypot(step[1]) <= 1e-15 {
+            break;
+        }
+    }
+    Ok(dist3(target, evaluate(uv)?))
 }
 fn inside(p: [f64; 2], r: &[[f64; 2]]) -> bool {
     let mut hit = false;
@@ -801,29 +892,62 @@ fn ring_impl(
     let meet = |a: [f64; 2], b: [f64; 2]| {
         if plane { joined(a, b) } else { close(a, b) }
     };
+    // On a surface of revolution, two ends on its pole that differ in `u` are one point:
+    // both stay, and the ring runs along the pole between them (`pole_between`).
+    let revolution = if plane {
+        None
+    } else {
+        index
+            .resolve(face, &g.objects[face].fields["m_pSurf"])?
+            .filter(|&si| g.objects[si].class_name == "SurfRev")
+            .and_then(|si| crate::native_parametric_surface::ParametricSurface::read(g, si).ok())
+    };
+    let on_pole = |a: [f64; 2], b: [f64; 2]| {
+        revolution
+            .as_ref()
+            .is_some_and(|surface| pole_between(surface, a, b).unwrap_or(false))
+    };
     let mut output = None;
+    let mut used_pole = false;
     for reverse in [false, true] {
         let mut out = segments[0].clone();
         if reverse {
             out.reverse()
         };
         let mut valid = true;
+        let mut pole = false;
         for s in &segments[1..] {
             let last = *out.last().unwrap();
+            let tail = *s.last().unwrap();
             if meet(last, s[0]) {
                 out.extend_from_slice(&s[1..])
-            } else if meet(last, *s.last().unwrap()) {
+            } else if meet(last, tail) {
                 out.extend(s.iter().rev().skip(1).copied())
+            } else if on_pole(last, s[0]) {
+                out.extend_from_slice(s);
+                pole = true;
+            } else if on_pole(last, tail) {
+                out.extend(s.iter().rev().copied());
+                pole = true;
             } else {
                 valid = false;
                 break;
             }
         }
-        if valid && meet(out[0], *out.last().unwrap()) {
-            out.pop();
-            output = Some(out);
-            break;
+        if !valid {
+            continue;
         }
+        let (first, last) = (out[0], *out.last().unwrap());
+        if meet(first, last) {
+            out.pop();
+        } else if on_pole(last, first) {
+            pole = true;
+        } else {
+            continue;
+        }
+        used_pole = pole;
+        output = Some(out);
+        break;
     }
     if output.is_none() && !plane {
         output = touching_ring(g, index, face, &segments);
@@ -834,7 +958,66 @@ fn ring_impl(
         out.len() >= 3 && area(&out).abs() > 1e-12,
         "degenerate boundary"
     );
+    if used_pole {
+        // Its entries are not all its points: it needs three apart in the model.
+        let surface = revolution.as_ref().context("pole without a revolution")?;
+        let mut seen: Vec<[f64; 3]> = Vec::with_capacity(3);
+        for p in &out {
+            let at = surface.evaluate(p[0], p[1])?;
+            if seen.iter().all(|q| dist3(*q, at) >= POLE_JOIN) {
+                seen.push(at);
+                if seen.len() == 3 {
+                    break;
+                }
+            }
+        }
+        ensure!(seen.len() == 3, "degenerate boundary");
+    }
     Ok(out)
+}
+/// How near, feet, every point of a run along a pole lies to every other: the 1e-7 ft
+/// joint of curved faces' edges in the model.
+const POLE_JOIN: f64 = 1e-7;
+fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    dot3(
+        std::array::from_fn(|k| a[k] - b[k]),
+        std::array::from_fn(|k| a[k] - b[k]),
+    )
+    .sqrt()
+}
+/// Whether the straight run in the parameters from `p` to `q` is one point in the model by
+/// the surface's construction: a pole of a surface of revolution, where its profile meets
+/// the axis and every `u` gives the same point (a dome, a half-dome, a rounded end, whose
+/// trim loop steps along it between two edges whose `u` differ). Only a surface of
+/// revolution qualifies, and only a run along `u` (the same `v` at both ends): every point
+/// of the run is then the profile's point at that `v` turned about the axis, so any two lie
+/// within twice its greatest distance from the axis, which must be under `POLE_JOIN`. A seam
+/// (the profile away from the axis) is not a pole.
+fn pole_between(
+    surface: &crate::native_parametric_surface::ParametricSurface,
+    p: [f64; 2],
+    q: [f64; 2],
+) -> Result<bool> {
+    let crate::native_parametric_surface::ParametricSurface::SurfRev { x, y, profile, .. } =
+        surface
+    else {
+        return Ok(false);
+    };
+    if p[1].to_bits() != q[1].to_bits() {
+        return Ok(false);
+    }
+    // Both ends inside the surface's range; `evaluate` refuses either outside it.
+    surface.evaluate(p[0], p[1])?;
+    surface.evaluate(q[0], q[1])?;
+    let at = profile.eval(p[1]);
+    // `x (a cos u - b sin u) + y (a sin u + b cos u)` is `p cos u + q sin u` with
+    // `p = a x + b y`, `q = a y - b x`: its greatest length over `u` is the root of the
+    // larger eigenvalue of the Gram matrix of `p` and `q`.
+    let pv: [f64; 3] = std::array::from_fn(|k| at[0] * x[k] + at[1] * y[k]);
+    let qv: [f64; 3] = std::array::from_fn(|k| at[0] * y[k] - at[1] * x[k]);
+    let (pp, qq, pq) = (dot3(pv, pv), dot3(qv, qv), dot3(pv, qv));
+    let reach = (0.5 * (pp + qq) + (0.25 * (pp - qq).powi(2) + pq * pq).sqrt()).sqrt();
+    Ok(2. * reach < POLE_JOIN)
 }
 
 /// Two ends of a cylinder face's ring edges this close along the surface, in feet, are one
@@ -1655,14 +1838,7 @@ pub fn cone_face(
     })
 }
 /// UV points and their triangles.
-pub(crate) type UvTriangles = (Vec<[f64; 2]>, Vec<[u32; 3]>);
-/// Triangles covering the region the closed UV `loops` bound (even-odd: an
-/// outer boundary and its holes, in any orientation), counter-clockwise in
-/// (u, v). The region is cut into strips at every loop vertex's u and at
-/// `u_grid`; inside a strip each crossing edge is a straight segment, and
-/// the area between the 1st and 2nd, 3rd and 4th... of them is a trapezoid,
-/// split along v where it is taller than `max_v`. The u grid
-/// bounds the chord error on a curved surface.
+pub type UvTriangles = (Vec<[f64; 2]>, Vec<[u32; 3]>);
 /// The `u` values [`uv_strip_triangles`] cuts its strips at: every loop point's, and the
 /// grid's inside the loops.
 fn uv_strip_breaks(loops: &[Vec<[f64; 2]>], u_grid: &[f64]) -> Vec<f64> {
@@ -1776,7 +1952,20 @@ fn oblique_plane_edge(
     }
     added.then_some(out)
 }
-pub(crate) fn uv_strip_triangles(
+/// Triangles covering the region the closed UV `loops` bound (even-odd: an
+/// outer boundary and its holes, in any orientation, any number of them),
+/// counter-clockwise in (u, v). The region is cut into strips at every loop
+/// vertex's u and at `u_grid`; inside a strip each crossing edge is a straight
+/// segment, and the area between the 1st and 2nd, 3rd and 4th... of them is a
+/// trapezoid, split along v where it is taller than `max_v`. The u grid
+/// bounds the chord error on a curved surface.
+///
+/// Even-odd fills the part two crossing loops share, so loops that cross are
+/// found first (`crossing_loops`): those one loop that crosses none of them
+/// encloses (cutouts that overlap inside one boundary) are drawn as their
+/// union; any other crossing (a cutout across the boundary, pieces that
+/// overlap) is refused.
+pub fn uv_strip_triangles(
     loops: &[Vec<[f64; 2]>],
     u_grid: &[f64],
     max_v: f64,
@@ -1784,24 +1973,38 @@ pub(crate) fn uv_strip_triangles(
     ensure!(max_v.is_finite() && max_v > 0., "invalid v edge");
     let breaks = uv_strip_breaks(loops, u_grid);
     ensure!(breaks.len() >= 2, "degenerate trim");
-    let edges: Vec<([f64; 2], [f64; 2])> = loops
+    let edges: Vec<Vec<([f64; 2], [f64; 2])>> = loops
         .iter()
-        .flat_map(|l| l.iter().zip(l.iter().cycle().skip(1)).take(l.len()))
-        .map(|(a, b)| if a[0] <= b[0] { (*a, *b) } else { (*b, *a) })
-        .filter(|(a, b)| b[0] - a[0] > 1e-12)
+        .map(|l| {
+            l.iter()
+                .zip(l.iter().cycle().skip(1))
+                .take(l.len())
+                .map(|(a, b)| if a[0] <= b[0] { (*a, *b) } else { (*b, *a) })
+                .filter(|(a, b)| b[0] - a[0] > 1e-12)
+                .collect()
+        })
         .collect();
-    let at =
-        |(a, b): &([f64; 2], [f64; 2]), u: f64| a[1] + (b[1] - a[1]) * (u - a[0]) / (b[0] - a[0]);
+    let groups = crossing_loops(loops, &edges, &breaks)?;
     let mut uv = Vec::new();
     let mut tris = Vec::new();
     for w in breaks.windows(2) {
         let (u0, u1) = (w[0], w[1]);
-        let um = 0.5 * (u0 + u1);
-        let mut cross: Vec<(f64, f64, f64)> = edges
-            .iter()
-            .filter(|(a, b)| a[0] < um && b[0] > um)
-            .map(|e| (at(e, um), at(e, u0), at(e, u1)))
-            .collect();
+        let by_loop = strip_crossings(&edges, u0, u1);
+        let mut cross: Vec<StripCrossing> = Vec::new();
+        for (li, found) in by_loop.iter().enumerate() {
+            if !groups.iter().any(|group| group.contains(&li)) {
+                cross.extend_from_slice(found);
+            }
+        }
+        for group in &groups {
+            let mut spans = Vec::new();
+            for &li in group {
+                spans.extend(loop_spans(&by_loop[li])?);
+            }
+            for [below, above] in union_of_spans(spans)? {
+                cross.extend([below, above]);
+            }
+        }
         ensure!(cross.len().is_multiple_of(2), "open trim loop");
         cross.sort_by(|a, b| a.0.total_cmp(&b.0));
         for pair in cross.chunks(2) {
@@ -1834,6 +2037,229 @@ pub(crate) fn uv_strip_triangles(
         }
     }
     Ok((uv, tris))
+}
+/// Where one loop edge crosses a strip of [`uv_strip_triangles`]: its `v` at the
+/// strip's middle, and at its two sides.
+type StripCrossing = (f64, f64, f64);
+/// The height tolerance two crossings of one strip side are one height within.
+const STRIP_TOL: f64 = 1e-9;
+/// The work [`crossing_loops`] may do comparing spans across all strips: as
+/// many comparisons as the strips' triangles may number.
+const CROSSING_WORK_BUDGET: usize = 20_000_000;
+/// Where each loop's edges (`edges`, by loop, each from lower to higher `u`)
+/// cross the strip from `u0` to `u1`, by loop. Every loop point's `u` is a strip
+/// side, so an edge crosses a strip whole or not at all.
+fn strip_crossings(
+    edges: &[Vec<([f64; 2], [f64; 2])>],
+    u0: f64,
+    u1: f64,
+) -> Vec<Vec<StripCrossing>> {
+    let um = 0.5 * (u0 + u1);
+    let at =
+        |(a, b): &([f64; 2], [f64; 2]), u: f64| a[1] + (b[1] - a[1]) * (u - a[0]) / (b[0] - a[0]);
+    edges
+        .iter()
+        .map(|l| {
+            l.iter()
+                .filter(|(a, b)| a[0] < um && b[0] > um)
+                .map(|e| (at(e, um), at(e, u0), at(e, u1)))
+                .collect()
+        })
+        .collect()
+}
+/// The spans of one strip a single loop covers: its crossings taken in pairs
+/// by height, each as `[below, above]`.
+fn loop_spans(crossings: &[StripCrossing]) -> Result<Vec<[StripCrossing; 2]>> {
+    ensure!(crossings.len().is_multiple_of(2), "open trim loop");
+    let mut sorted = crossings.to_vec();
+    sorted.sort_by(|a, b| a.0.total_cmp(&b.0));
+    Ok(sorted.chunks_exact(2).map(|p| [p[0], p[1]]).collect())
+}
+/// The loops that cross, in groups each to be drawn as its union; an error where
+/// a crossing has no such reading. Two loops cross where they share area and
+/// neither lies inside the other, read at both sides of every strip, where the
+/// spans are exact: a loop inside another in one strip and beside it in the next
+/// crosses it though no single strip shows it. A group is drawn as its union only
+/// where one loop that crosses none of it encloses every loop of it (cutouts of
+/// one boundary): of loops that cross with nothing round them, which is the
+/// boundary and which a cutout is not known. Only loops whose boxes in (u, v)
+/// overlap are compared, so a face of many separate holes costs nothing extra.
+fn crossing_loops(
+    loops: &[Vec<[f64; 2]>],
+    edges: &[Vec<([f64; 2], [f64; 2])>],
+    breaks: &[f64],
+) -> Result<Vec<Vec<usize>>> {
+    // `flags[i * n + j]`: a span of loop `i` shares height with one of loop `j`
+    // (`SHARES`), or lies inside none of loop `j`'s (`OUTSIDE`).
+    const SHARES: u8 = 1;
+    const OUTSIDE: u8 = 2;
+    let n = loops.len();
+    let boxes: Vec<[[f64; 2]; 2]> = loops
+        .iter()
+        .map(|l| {
+            l.iter().fold(
+                [[f64::INFINITY; 2], [f64::NEG_INFINITY; 2]],
+                |[lo, hi], p| {
+                    [
+                        [lo[0].min(p[0]), lo[1].min(p[1])],
+                        [hi[0].max(p[0]), hi[1].max(p[1])],
+                    ]
+                },
+            )
+        })
+        .collect();
+    let mut pairs = Vec::new();
+    for i in 0..n {
+        for j in i + 1..n {
+            let (a, b) = (boxes[i], boxes[j]);
+            if a[0][0] < b[1][0] && b[0][0] < a[1][0] && a[0][1] < b[1][1] && b[0][1] < a[1][1] {
+                pairs.push((i, j));
+            }
+        }
+    }
+    if pairs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut flags = vec![0u8; n * n];
+    let mut work = 0usize;
+    // Whether `a` shares height with a span of `bs` on `side`, and whether it lies
+    // inside one of them.
+    let compare = |a: &[StripCrossing; 2], bs: &[[StripCrossing; 2]], side: usize| {
+        let pick = |c: StripCrossing| if side == 0 { c.1 } else { c.2 };
+        let (a0, a1) = (pick(a[0]), pick(a[1]));
+        let mut shares = false;
+        let mut inside = false;
+        for b in bs {
+            let (b0, b1) = (pick(b[0]), pick(b[1]));
+            shares |= a1.min(b1) - a0.max(b0) > STRIP_TOL;
+            inside |= b0 <= a0 + STRIP_TOL && a1 <= b1 + STRIP_TOL;
+            // Apart at both sides but in the other order at each: they meet inside. A side
+            // where both orders hold (both spans one point there) shows no order.
+            let order = |c: fn(StripCrossing) -> f64| {
+                (
+                    c(a[1]) <= c(b[0]) + STRIP_TOL,
+                    c(b[1]) <= c(a[0]) + STRIP_TOL,
+                )
+            };
+            let ((below0, above0), (below1, above1)) = (order(|c| c.1), order(|c| c.2));
+            let (lo0, hi0, lo1, hi1) = (
+                below0 && !above0,
+                above0 && !below0,
+                below1 && !above1,
+                above1 && !below1,
+            );
+            shares |= (lo0 && hi1) || (hi0 && lo1);
+        }
+        (shares, inside)
+    };
+    for w in breaks.windows(2) {
+        let by_loop = strip_crossings(edges, w[0], w[1]);
+        let mut spans: Vec<Option<Vec<[StripCrossing; 2]>>> = vec![None; n];
+        for &(i, j) in &pairs {
+            if by_loop[i].is_empty() && by_loop[j].is_empty() {
+                continue;
+            }
+            for k in [i, j] {
+                if spans[k].is_none() {
+                    spans[k] = Some(loop_spans(&by_loop[k])?);
+                }
+            }
+            let (si, sj) = (spans[i].as_deref().unwrap(), spans[j].as_deref().unwrap());
+            // Only spans on both sides are compared; an empty one is outside the other.
+            work = work.saturating_add(2 * si.len() * sj.len());
+            ensure!(
+                work <= CROSSING_WORK_BUDGET,
+                "trim crossing budget exceeded"
+            );
+            for (x, y, sx, sy) in [(i, j, si, sj), (j, i, sj, si)] {
+                for a in sx {
+                    for side in 0..2 {
+                        let (shares, inside) = compare(a, sy, side);
+                        if shares {
+                            flags[x * n + y] |= SHARES;
+                        }
+                        if !inside {
+                            flags[x * n + y] |= OUTSIDE;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let crosses = |i: usize, j: usize| {
+        flags[i * n + j] & SHARES != 0
+            && flags[i * n + j] & OUTSIDE != 0
+            && flags[j * n + i] & OUTSIDE != 0
+    };
+    // A loop never compared with `ring` (their boxes apart) does not enclose it.
+    let compared = |a: usize, b: usize| pairs.contains(&(a.min(b), a.max(b)));
+    let encloses =
+        |outer: usize, ring: usize| compared(outer, ring) && flags[ring * n + outer] & OUTSIDE == 0;
+    // Loops joined by crossings, the smallest index as each group's root.
+    let mut root: Vec<usize> = (0..n).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    for &(i, j) in &pairs {
+        if crosses(i, j) {
+            let (a, b) = (find(&mut root, i), find(&mut root, j));
+            root[a.max(b)] = a.min(b);
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for i in 0..n {
+        let r = find(&mut root, i);
+        groups.entry(r).or_default().push(i);
+    }
+    let groups: Vec<Vec<usize>> = groups.into_values().filter(|g| g.len() > 1).collect();
+    for group in &groups {
+        ensure!(
+            (0..n)
+                .any(|outer| !group.contains(&outer)
+                    && group.iter().all(|&ring| encloses(outer, ring))),
+            "trim loops cross"
+        );
+    }
+    Ok(groups)
+}
+/// The union of spans of one strip, `[below, above]` each, as disjoint spans; an
+/// error where two of them change order inside the strip, which one span of the
+/// strip cannot draw.
+fn union_of_spans(mut spans: Vec<[StripCrossing; 2]>) -> Result<Vec<[StripCrossing; 2]>> {
+    // Whether `a` is at or below `b` across the strip: above it at neither side. A
+    // side where the two meet takes no part; an error where `a` is below at one side
+    // and above at the other.
+    let at_or_below = |a: StripCrossing, b: StripCrossing| -> Result<bool> {
+        let below = [a.1 < b.1 - STRIP_TOL, a.2 < b.2 - STRIP_TOL];
+        let above = [a.1 > b.1 + STRIP_TOL, a.2 > b.2 + STRIP_TOL];
+        ensure!(
+            !(below[0] && above[1]) && !(above[0] && below[1]),
+            "trim loops cross inside a strip"
+        );
+        Ok(!above[0] && !above[1])
+    };
+    spans.sort_by(|a, b| a[0].0.total_cmp(&b[0].0));
+    let mut out: Vec<[StripCrossing; 2]> = Vec::new();
+    for span in spans {
+        if let Some(last) = out.last_mut() {
+            ensure!(
+                at_or_below(last[0], span[0])?,
+                "trim loops cross inside a strip"
+            );
+            if at_or_below(span[0], last[1])? {
+                if !at_or_below(span[1], last[1])? {
+                    last[1] = span[1];
+                }
+                continue;
+            }
+        }
+        out.push(span);
+    }
+    Ok(out)
 }
 #[cfg(test)]
 mod uv_strip_tests {
