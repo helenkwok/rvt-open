@@ -13,6 +13,9 @@
  * refused when their bytes do not match the sha256 pinned in the catalog.
  *
  * Privacy: only redistributable files are staged. Nothing is uploaded.
+ * A demo marked `local_only` (a sample whose licence does not allow it on the
+ * public site) is left out entirely when RVT_VIEWER_PUBLIC_SITE is set, as the
+ * Pages build sets it: no file, no thumbnail and no catalog entry.
  */
 
 import crypto from 'node:crypto';
@@ -176,10 +179,18 @@ function main() {
   const staged = [];
   const warnings = [];
 
+  const publicSite = Boolean(process.env.RVT_VIEWER_PUBLIC_SITE);
   for (const demo of catalog.demos) {
     const destRel = demo.file.replace(/^\.?\/?/, '');
     const destAbs = path.join(viewerRoot, 'public', destRel);
     const thumbRel = (demo.thumbnail || '').replace(/^\.?\/?/, '');
+    if (publicSite && demo.local_only) {
+      // A copy left by an earlier local run must not ship either.
+      fs.rmSync(destAbs, { force: true });
+      if (thumbRel) fs.rmSync(path.join(viewerRoot, 'public', thumbRel), { force: true });
+      console.log(`  - ${demo.id}: left out (local only)`);
+      continue;
+    }
     let available = false;
     let sizeBytes = demo.size_bytes ?? null;
     let stageNote = 'not staged';

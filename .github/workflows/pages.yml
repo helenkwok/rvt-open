@@ -69,12 +69,14 @@ jobs:
         with: { node-version: "24.22.1" }
       - name: Build the viewer and check the no-network invariant
         working-directory: viewer
+        env:
+          RVT_VIEWER_PUBLIC_SITE: "1"
         run: |
           npm install -g pnpm@12.6.0
           pnpm install --frozen-lockfile
           pnpm exec playwright install --with-deps chromium
           pnpm run build
-          for f in Revit_IFC5_Einhoven.rvt 2024_Core_Interior.rvt I_Single-Flush.rfa rac_basic_sample_family_2024.rfa tiny-2026-13-stairs.rvt tiny-2024-14-curtain-wall.rvt tiny-2024-16-door-window-flips.rvt tiny-2025-12-columns-beams.rvt tiny-2024-21-mep-basics.rvt tiny-2025-22-families.rvt tiny-2023-4-rooms.rvt tiny-2018-1-hip-roof.rvt cc0-2027-demo-building.rvt; do
+          for f in Revit_IFC5_Einhoven.rvt 2024_Core_Interior.rvt I_Single-Flush.rfa tiny-2026-13-stairs.rvt tiny-2024-14-curtain-wall.rvt tiny-2024-16-door-window-flips.rvt tiny-2025-12-columns-beams.rvt tiny-2024-21-mep-basics.rvt tiny-2025-22-families.rvt tiny-2023-4-rooms.rvt tiny-2018-1-hip-roof.rvt cc0-2027-demo-building.rvt; do
             [ "$f" = cc0-2027-demo-building.rvt ] && [ ! -s ../_cc0/demo-building-2027.rvt ] && continue
             test -s "public/demos/$f" || { echo "::error::demo $f was not staged: the gallery would have nothing to draw"; exit 1; }
           done
@@ -91,6 +93,14 @@ jobs:
           mkdir _site
           cp -R site/. _site/
           cp -R viewer/dist _site/viewer
+          # Samples whose licence keeps them off the public site must not be in it.
+          node -e '
+            const fs = require("fs");
+            const bad = require("./docs/viewer-demos.json").demos
+              .filter((d) => d.local_only && fs.existsSync(`_site/viewer/${d.file}`));
+            for (const d of bad) console.log(`::error::local-only demo ${d.file} is in the site`);
+            process.exit(bad.length ? 1 : 0);
+          '
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with: { path: _site }
 
