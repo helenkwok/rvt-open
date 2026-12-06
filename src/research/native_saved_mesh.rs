@@ -2123,7 +2123,8 @@ fn crossing_loops(
             let (b0, b1) = (pick(b[0]), pick(b[1]));
             shares |= a1.min(b1) - a0.max(b0) > STRIP_TOL;
             inside |= b0 <= a0 + STRIP_TOL && a1 <= b1 + STRIP_TOL;
-            // Apart at both sides but in the other order at each: they meet inside.
+            // Apart at both sides but in the other order at each: they meet inside. A side
+            // where both orders hold (both spans one point there) shows no order.
             let order = |c: fn(StripCrossing) -> f64| {
                 (
                     c(a[1]) <= c(b[0]) + STRIP_TOL,
@@ -2131,7 +2132,13 @@ fn crossing_loops(
                 )
             };
             let ((below0, above0), (below1, above1)) = (order(|c| c.1), order(|c| c.2));
-            shares |= (below0 && above1) || (above0 && below1);
+            let (lo0, hi0, lo1, hi1) = (
+                below0 && !above0,
+                above0 && !below0,
+                below1 && !above1,
+                above1 && !below1,
+            );
+            shares |= (lo0 && hi1) || (hi0 && lo1);
         }
         (shares, inside)
     };

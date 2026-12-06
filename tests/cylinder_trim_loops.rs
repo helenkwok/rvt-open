@@ -149,6 +149,16 @@ fn synthetic_crossings_with_no_union_to_draw_are_refused() {
 }
 
 #[test]
+fn synthetic_holes_that_share_only_a_tip_are_cut_separately() {
+    // Both holes come to a point at (0, 0): no order there, and apart at u = 1.
+    let outer = vec![[-1., -1.], [2., -1.], [2., 5.], [-1., 5.]];
+    let first = vec![[0., 0.], [1., 1.], [1., 2.]];
+    let second = vec![[0., 0.], [1., 3.], [1., 4.]];
+    let area = strip_area(&[outer, first, second], 1., 1.).unwrap();
+    assert!((area - 17.).abs() < 1e-9, "area {area}");
+}
+
+#[test]
 fn synthetic_a_boundary_with_thousands_of_holes_in_a_row_is_within_the_crossing_budget() {
     // Strips where a hole has no span cost nothing to compare.
     let n = 2300;
