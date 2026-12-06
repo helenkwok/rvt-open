@@ -149,6 +149,16 @@ fn synthetic_crossings_with_no_union_to_draw_are_refused() {
 }
 
 #[test]
+fn synthetic_cutouts_whose_upper_edges_meet_at_a_strip_side_are_cut_as_their_union() {
+    // The upper edges 2u and 3u meet at u = 0 and part after: no crossing inside the strip.
+    let outer = vec![[-1., -1.], [2., -1.], [2., 4.], [-1., 4.]];
+    let first = vec![[0., 0.], [1., 0.], [1., 2.]];
+    let second = vec![[0., 0.], [1., 1.], [1., 3.]];
+    let area = strip_area(&[outer, first, second], 1., 1.).unwrap();
+    assert!((area - 13.5).abs() < 1e-9, "area {area}");
+}
+
+#[test]
 fn synthetic_holes_that_share_only_a_tip_are_cut_separately() {
     // Both holes come to a point at (0, 0): no order there, and apart at u = 1.
     let outer = vec![[-1., -1.], [2., -1.], [2., 5.], [-1., 5.]];

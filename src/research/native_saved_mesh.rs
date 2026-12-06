@@ -724,9 +724,10 @@ fn corner_anchor(
     Ok(surface_distance(evaluate, uv, own).is_ok_and(|off| off <= apart / 10.))
 }
 /// How far `target` lies from a curved surface near `uv`: Gauss-Newton steps from `uv` to
-/// the surface point nearest it, tangents by central differences. Meant for a target
-/// within a small gap of the surface point at `uv`; one the steps do not reach is as far
-/// as the last step left it.
+/// the surface point nearest it, tangents by central differences (one-sided where `uv` is
+/// at a bound of the surface's parameters, and a step that would leave them ends the
+/// steps). Meant for a target within a small gap of the surface point at `uv`; one the
+/// steps do not reach is as far as the last step left it.
 fn surface_distance(
     evaluate: &dyn Fn([f64; 2]) -> Result<[f64; 3]>,
     mut uv: [f64; 2],
@@ -740,8 +741,13 @@ fn surface_distance(
             let (mut lo, mut hi) = (uv, uv);
             lo[k] -= H;
             hi[k] += H;
-            let (a, b) = (evaluate(lo)?, evaluate(hi)?);
-            Ok(std::array::from_fn(|j| (b[j] - a[j]) / (2. * H)))
+            let (a, b, span) = match (evaluate(lo), evaluate(hi)) {
+                (Ok(a), Ok(b)) => (a, b, 2. * H),
+                (Ok(a), Err(_)) => (a, p, H),
+                (Err(_), Ok(b)) => (p, b, H),
+                (Err(e), Err(_)) => return Err(e),
+            };
+            Ok(std::array::from_fn(|j| (b[j] - a[j]) / span))
         };
         let (du, dv) = (tangent(0)?, tangent(1)?);
         let (a, b, c) = (dot3(du, du), dot3(du, dv), dot3(dv, dv));
@@ -751,7 +757,11 @@ fn surface_distance(
         }
         let (ru, rv) = (dot3(du, r), dot3(dv, r));
         let step = [(c * ru - b * rv) / det, (a * rv - b * ru) / det];
-        uv = [uv[0] + step[0], uv[1] + step[1]];
+        let next = [uv[0] + step[0], uv[1] + step[1]];
+        if evaluate(next).is_err() {
+            break;
+        }
+        uv = next;
         if step[0].hypot(step[1]) <= 1e-15 {
             break;
         }
@@ -2220,12 +2230,17 @@ fn crossing_loops(
 /// error where two of them change order inside the strip, which one span of the
 /// strip cannot draw.
 fn union_of_spans(mut spans: Vec<[StripCrossing; 2]>) -> Result<Vec<[StripCrossing; 2]>> {
-    // Whether `a` is at or below `b` at both sides of the strip; an error where
-    // at one side only.
+    // Whether `a` is at or below `b` across the strip: above it at neither side. A
+    // side where the two meet takes no part; an error where `a` is below at one side
+    // and above at the other.
     let at_or_below = |a: StripCrossing, b: StripCrossing| -> Result<bool> {
-        let sides = [a.1 <= b.1 + STRIP_TOL, a.2 <= b.2 + STRIP_TOL];
-        ensure!(sides[0] == sides[1], "trim loops cross inside a strip");
-        Ok(sides[0])
+        let below = [a.1 < b.1 - STRIP_TOL, a.2 < b.2 - STRIP_TOL];
+        let above = [a.1 > b.1 + STRIP_TOL, a.2 > b.2 + STRIP_TOL];
+        ensure!(
+            !(below[0] && above[1]) && !(above[0] && below[1]),
+            "trim loops cross inside a strip"
+        );
+        Ok(!above[0] && !above[1])
     };
     spans.sort_by(|a, b| a[0].0.total_cmp(&b[0].0));
     let mut out: Vec<[StripCrossing; 2]> = Vec::new();
