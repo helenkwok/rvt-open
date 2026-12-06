@@ -5936,7 +5936,8 @@ fn record_class(decoded: &DecodedElement) -> Option<&str> {
 /// The mapping the export writes an element with before any "Export to IFC
 /// As" value: [`category_map::lookup_for_record`] from the record's own
 /// class and a framing instance's structural usage, with a horizontal
-/// bracing measured as `BRACE` typed as one.
+/// bracing measured as `BRACE` typed as one and, on a Revit 2026 save, a
+/// beam of usage 4 a `JOIST` and of usage 5 an `IfcMember` `PURLIN`.
 fn record_mapping(decoded: &DecodedElement) -> Option<&'static category_map::Mapping> {
     let structural_usage = decoded.fields.iter().find_map(|(name, value)| match value {
         InstanceField::Integer { value, .. }
@@ -5952,8 +5953,25 @@ fn record_mapping(decoded: &DecodedElement) -> Option<&'static category_map::Map
         name == crate::partition_schema_mvp::BRACE_TYPE_FIELD
             && matches!(value, InstanceField::Bool(true))
     });
+    // a joist or a purlin on a release a Revit 2024 export cannot exist
+    // for types as that release's export does.
+    let usage_class_release = decoded.fields.iter().any(|(name, value)| {
+        name == crate::partition_schema_mvp::USAGE_CLASS_RELEASE_FIELD
+            && matches!(value, InstanceField::Bool(true))
+    });
+    let framing_beam = decoded.class == "StructuralFraming" && mapping.ifc_type == "IFCBEAM";
     if brace && std::ptr::eq(mapping, &category_map::HORIZONTAL_BRACING_MEMBER) {
         Some(&category_map::HORIZONTAL_BRACING_BRACE)
+    } else if usage_class_release
+        && framing_beam
+        && structural_usage == Some(category_map::JOIST_USAGE)
+    {
+        Some(&category_map::JOIST_BEAM)
+    } else if usage_class_release
+        && framing_beam
+        && structural_usage == Some(category_map::PURLIN_USAGE)
+    {
+        Some(&category_map::PURLIN_MEMBER)
     } else {
         Some(mapping)
     }

@@ -4759,6 +4759,13 @@ fn apply_framing_classes(
             continue;
         }
         let (class, predefined) = convention.framing_class(*layout);
+        // a joist of a Revit 2026 save (`category_map::JOIST_BEAM`) is a beam
+        // of a beam type and keeps the `JOIST` its usage gave it.
+        if class == "IFCBEAM"
+            && predefined_type.as_deref() == category_map::JOIST_BEAM.predefined_type
+        {
+            continue;
+        }
         if class == "IFCMEMBER" {
             members.insert(index);
         }
