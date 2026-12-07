@@ -135,6 +135,21 @@ pub struct Viewer {
     pub reflected: Option<bool>,
     /// The 3D camera, when the viewer's fields describe one.
     pub camera: Option<Camera>,
+    /// `m_boundedSpace`'s `m_orig` and `m_basis`: the view's frame, for every
+    /// view whose viewer stores one (plans, sections and elevations as well
+    /// as 3D views), as stored.
+    pub frame: Option<ViewFrame>,
+}
+
+/// A view's frame from its `Viewer`: the origin of the view's own
+/// coordinates and the rows of `m_basis` (its right, up and looking
+/// directions), in model feet. The crop box is in these coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct ViewFrame {
+    pub origin: [f64; 3],
+    pub right: [f64; 3],
+    pub up: [f64; 3],
+    pub look: [f64; 3],
 }
 
 /// A crop region's extent in view coordinates, in feet.
@@ -146,6 +161,22 @@ pub struct CropBox {
     pub y_max: f64,
     pub z_min: f64,
     pub z_max: f64,
+    /// Which of the six sides bound the view (`m_boundActive`), each side
+    /// on its own: an inactive side is unbounded, where the extent above
+    /// still holds its stored value. A section's far clip off is
+    /// `z_max` inactive.
+    pub active: CropSides,
+}
+
+/// Each side of a crop box: whether it bounds the view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct CropSides {
+    pub x_min: bool,
+    pub x_max: bool,
+    pub y_min: bool,
+    pub y_max: bool,
+    pub z_min: bool,
+    pub z_max: bool,
 }
 
 impl CropBox {
@@ -194,6 +225,23 @@ pub struct Sheet {
     pub scheduled: Option<bool>,
     /// `m_sheetViewportElemId` and `m_sheetViewportElemIds`.
     pub viewport_ids: Vec<u64>,
+    /// `m_explicitlyPresentRevisionIds`: the revisions the sheet shows
+    /// because they were set on it, in stored order.
+    pub revision_ids: Vec<u64>,
+    /// The sheet's project and shared parameters with a text or integer
+    /// value (a Yes/No is an integer), by the parameter element's id: the
+    /// `m_paramSet` entries of the graph's `ParamValueSetAString` and
+    /// `ParamValueSetInt` whose `m_paramId` is positive. Built-in parameters
+    /// (negative ids) and values with units are not read.
+    pub parameters: BTreeMap<u64, ParameterValue>,
+}
+
+/// A sheet parameter's stored value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum ParameterValue {
+    Text(String),
+    Integer(i64),
 }
 
 /// A `Viewport` record: a view's placement, on its sheet where it has one.
@@ -227,6 +275,11 @@ pub struct Viewport {
     pub title_visible: Option<bool>,
     /// `ViewportAttributes.m_showExtensionLine` of the viewport's type.
     pub extension_line: Option<bool>,
+    /// `ViewportAttributes.m_familyTagId` of the viewport's type: the view
+    /// title family. `None` where the type names none (the title is then its
+    /// extension line alone) or where the type is not read, which
+    /// `title_visible` being `None` tells apart.
+    pub title_family: Option<u64>,
 }
 
 impl ViewCatalog {
@@ -276,9 +329,14 @@ pub fn read(file: &mut RevitFile) -> Result<ViewCatalog> {
     let options = Options {
         selected_classes: classes,
         releases: native_document::NATIVE_RELEASES,
+        // A schedule's record holds its table's cells, and a large schedule
+        // is over the default 100,000 values, which left it out of the
+        // catalog. The saved-mesh reader's budget is the same.
+        max_graph_values: 1_000_000,
         ..Options::default()
     };
     let mut records: BTreeMap<u64, (String, Value)> = BTreeMap::new();
+    let mut parameters: BTreeMap<u64, BTreeMap<u64, ParameterValue>> = BTreeMap::new();
     native_document::extract_graphs(file, &options, |record| {
         let Some(graph) = record.graph.as_ref() else {
             return Ok(());
@@ -287,6 +345,12 @@ pub fn read(file: &mut RevitFile) -> Result<ViewCatalog> {
             return Ok(());
         };
         if let Some(class) = record.class_name {
+            if class.starts_with("DBView") {
+                let values = sheet_parameters(graph);
+                if !values.is_empty() {
+                    parameters.insert(record.identity.element_id, values);
+                }
+            }
             records.insert(record.identity.element_id, (class, root.fields.to_json()));
         }
         Ok(())
@@ -308,6 +372,7 @@ pub fn read(file: &mut RevitFile) -> Result<ViewCatalog> {
                     (
                         fields.get("m_showLabel").and_then(Value::as_i64),
                         fields.get("m_showExtensionLine").and_then(Value::as_bool),
+                        id_of(fields, "m_familyTagId"),
                     ),
                 );
             }
@@ -322,7 +387,8 @@ pub fn read(file: &mut RevitFile) -> Result<ViewCatalog> {
             && let Some(view) = view(*id, class, fields, &viewers)
         {
             if let Some(number) = view.sheet_number.clone() {
-                sheets.push(sheet(*id, &number, fields));
+                let values = parameters.remove(id).unwrap_or_default();
+                sheets.push(sheet(*id, &number, fields, values));
             }
             views.push(view);
         }
@@ -352,10 +418,10 @@ pub fn read(file: &mut RevitFile) -> Result<ViewCatalog> {
             }
             _ => None,
         };
-        let (title_visible, extension_line) = id_of(fields, "m_attrId")
+        let (title_visible, extension_line, title_family) = id_of(fields, "m_attrId")
             .and_then(|kind| viewport_types.get(&kind))
-            .map_or((None, None), |(label, line)| {
-                (label.map(|label| label != 0), *line)
+            .map_or((None, None, None), |(label, line, family)| {
+                (label.map(|label| label != 0), *line, *family)
             });
         viewports.push(Viewport {
             id: *id,
@@ -371,6 +437,7 @@ pub fn read(file: &mut RevitFile) -> Result<ViewCatalog> {
             crop,
             title_visible,
             extension_line,
+            title_family,
         });
     }
 
@@ -416,7 +483,12 @@ fn view(id: u64, class: &str, fields: &Value, viewers: &BTreeMap<u64, Value>) ->
     })
 }
 
-fn sheet(id: u64, number: &str, fields: &Value) -> Sheet {
+fn sheet(
+    id: u64,
+    number: &str,
+    fields: &Value,
+    parameters: BTreeMap<u64, ParameterValue>,
+) -> Sheet {
     Sheet {
         id,
         number: number.to_string(),
@@ -443,7 +515,52 @@ fn sheet(id: u64, number: &str, fields: &Value) -> Sheet {
             ids.dedup();
             ids
         },
+        revision_ids: fields
+            .get("m_explicitlyPresentRevisionIds")
+            .and_then(Value::as_array)
+            .map(|items| items.iter().filter_map(id_from_value).collect())
+            .unwrap_or_default(),
+        parameters,
     }
+}
+
+/// A view graph's project and shared parameters with a text or integer
+/// value: the first value each positive parameter id is given among the
+/// graph's `ParamValueSetAString` and `ParamValueSetInt` objects.
+fn sheet_parameters(
+    graph: &crate::research::native_parameters::ObjectGraph,
+) -> BTreeMap<u64, ParameterValue> {
+    let mut out = BTreeMap::new();
+    for object in &graph.objects {
+        if !matches!(
+            object.class_name.as_str(),
+            "ParamValueSetAString" | "ParamValueSetInt"
+        ) {
+            continue;
+        }
+        let fields = object.fields.to_json();
+        let Some(entries) = fields.get("m_paramSet").and_then(Value::as_array) else {
+            continue;
+        };
+        for entry in entries {
+            let Some(id) = entry.get("m_paramId").and_then(id_from_value) else {
+                continue;
+            };
+            if id == 0 {
+                continue;
+            }
+            let value = match entry.get("m_value") {
+                Some(Value::String(text)) => ParameterValue::Text(text.clone()),
+                Some(Value::Number(number)) => match number.as_i64() {
+                    Some(integer) => ParameterValue::Integer(integer),
+                    None => continue,
+                },
+                _ => continue,
+            };
+            out.entry(id).or_insert(value);
+        }
+    }
+    out
 }
 
 fn viewer(fields: &Value, view: &Value, with_camera: bool) -> Viewer {
@@ -458,6 +575,15 @@ fn viewer(fields: &Value, view: &Value, with_camera: bool) -> Viewer {
         crop,
         reflected: fields.get("m_bReflected").and_then(Value::as_bool),
         camera: Camera::from(fields, view).filter(|_| with_camera),
+        frame: bounded.and_then(|bounded| {
+            let basis = matrix(bounded.get("m_basis"))?;
+            Some(ViewFrame {
+                origin: vector(bounded.get("m_orig"))?,
+                right: basis[0],
+                up: basis[1],
+                look: basis[2],
+            })
+        }),
     }
 }
 
@@ -546,14 +672,17 @@ fn crop_box(box_: &Value, active: &Value, flags: Option<&Value>) -> Option<CropB
         return None;
     }
     let mut extent = [[0.0; 2]; 3];
+    let mut sides = [[false; 2]; 3];
     let mut any = false;
     for (axis, (range, on)) in ranges.iter().zip(&active).enumerate() {
         if range.len() != 2 || on.len() != 2 {
             return None;
         }
-        let low = range[0].min(range[1]);
-        let high = range[0].max(range[1]);
-        extent[axis] = [low, high];
+        // Each bound keeps its own flag: the pair is stored high first on the
+        // files read, and is ordered here by value, so the flags follow it.
+        let (low, high) = if range[0] <= range[1] { (0, 1) } else { (1, 0) };
+        extent[axis] = [range[low], range[high]];
+        sides[axis] = [on[low] != 0.0, on[high] != 0.0];
         any |= on.iter().any(|on| *on != 0.0);
     }
     if !any {
@@ -566,6 +695,14 @@ fn crop_box(box_: &Value, active: &Value, flags: Option<&Value>) -> Option<CropB
         y_max: extent[1][1],
         z_min: extent[2][0],
         z_max: extent[2][1],
+        active: CropSides {
+            x_min: sides[0][0],
+            x_max: sides[0][1],
+            y_min: sides[1][0],
+            y_max: sides[1][1],
+            z_min: sides[2][0],
+            z_max: sides[2][1],
+        },
     })
 }
 

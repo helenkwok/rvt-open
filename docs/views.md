@@ -21,16 +21,30 @@ accepted only when the basis is orthonormal and agrees with the view plane's
 own axes, so a set of fields that does not describe one frame is not reported
 as one.
 
+Every view whose `Viewer` stores a bounded space, plans, sections and
+elevations as well as 3D views, also carries that frame as stored
+(`ViewFrame`): `m_orig` and the rows of `m_basis`, the view's right, up and
+looking directions. The crop box is in its coordinates. The crop box keeps
+each of its six sides' own `m_boundActive` flag (`CropBox::active`): a side
+that is not active does not bound the view, and a section whose far clip is
+off has `z_max` inactive.
+
 A sheet is a `DBViewDrafting` record with an `m_sheetNumber`: its number, name,
 date, drawn-by, checked-by, designed-by, approved-by and issue-date fields,
-whether it is scheduled, and the viewport ids its record lists.
+whether it is scheduled, the viewport ids its record lists, the revisions
+set on it (`m_explicitlyPresentRevisionIds`), and its project and shared
+parameters that hold text or an integer (a Yes/No is an integer): the
+`m_paramSet` entries of its graph's `ParamValueSetAString` and
+`ParamValueSetInt` whose parameter id is an element's (positive). Built-in
+parameters and values with units are not read.
 
 A viewport is a `Viewport` record. Every view carries one internally; a
 viewport placed on a sheet also carries `m_ownerDBViewId` (the sheet's view)
 and `m_dbViewId` (the view it shows). The catalog reports its detail number,
 offset, scale, orientation, label origin and length, the view's crop box, the
-title settings of its `ViewportAttributes` type, and its box centre where one
-is measured:
+title settings of its `ViewportAttributes` type (whether the title shows,
+whether its extension line does, and the view title family `m_familyTagId`,
+none where the type has none), and its box centre where one is measured:
 
 ```text
 centre = m_offset + m_scale * ((crop.x_min + crop.x_max) / 2,
@@ -87,6 +101,13 @@ rvt-views large-project.rvt --large-model > views.json
   of Snowdon Towers Architectural's 44) and the box centre of a placed,
   unturned, cropped viewport (104 on the DACH sample, 103 on Snowdon Towers
   Architectural).
+- The fields a sheet printer reads are checked on the BIM4LCA office by
+  `tests/views.rs`: all 21 placed views carry their viewer's frame, every
+  placed viewport's type names its view title family, the 51 sheets carry
+  138 project-parameter values and no revision, and 23 crop boxes have a side
+  that does not bound the view (sections with no near bound, and plans and 3D
+  views bounded in neither depth). The frame and crop sides are not compared
+  with Revit's own print.
 - The synthetic `corpus/tier1/` files are writer-generated and hold no native
   partition records, so `read` returns their stream error rather than an empty
   catalog. A test uses the office model under `RVT_NORDIC_LCA_DIR` instead.
