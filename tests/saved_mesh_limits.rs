@@ -89,12 +89,14 @@ fn public_structural_sample_obeys_the_graph_budget_boundary() {
     let scope = SavedMeshScope::All;
     let defaults = SavedMeshLimits::default();
     let limit = |values| defaults.with_max_graph_values(NonZeroUsize::new(values).unwrap());
-    // The sample's largest Saved graph holds 20,292 values: one under it leaves
-    // that graph's bodies to the normal refusal and keeps the others; at it,
-    // the attach is the default one. What is held is how the counts relate,
-    // not the counts, which move with the saved-mesh decoder.
-    let incomplete = attach(&mut file, &body, scope, limit(20_291));
-    let complete = attach(&mut file, &body, scope, limit(20_292));
+    // The largest Saved graph whose refusal changes the attach holds 47,659
+    // values on this sample: one under it, the attach replaces fewer bodies; at
+    // it, the attach is the default one. Before framing whose section is not
+    // its rectangle was drawn from its saved mesh, refusing that graph changed
+    // nothing, and the boundary was 20,292. What is held is how the counts
+    // relate, not the counts, which move with the saved-mesh decoder.
+    let incomplete = attach(&mut file, &body, scope, limit(47_658));
+    let complete = attach(&mut file, &body, scope, limit(47_659));
     assert!(
         incomplete.1.replaced > 0,
         "a graph under the limit still attaches"
@@ -106,7 +108,7 @@ fn public_structural_sample_obeys_the_graph_budget_boundary() {
     let legacy = legacy(&mut file, &body, scope);
     assert_same_attach(&complete, &legacy);
     assert_same_attach(&attach(&mut file, &body, scope, defaults), &legacy);
-    assert_same_attach(&attach(&mut file, &body, scope, limit(20_291)), &incomplete);
+    assert_same_attach(&attach(&mut file, &body, scope, limit(47_658)), &incomplete);
 }
 
 #[test]
@@ -139,7 +141,7 @@ fn public_structural_sample_retries_after_saved_graphics_cancellation() {
     };
     let scope = SavedMeshScope::All;
     let limits =
-        SavedMeshLimits::default().with_max_graph_values(NonZeroUsize::new(20_292).unwrap());
+        SavedMeshLimits::default().with_max_graph_values(NonZeroUsize::new(47_659).unwrap());
     let token = CancelToken::new();
     let signal = token.clone();
     let control = WalkerControl::default()
@@ -196,8 +198,8 @@ fn public_structural_whole_export_applies_the_saved_graph_limit() {
     assert_eq!(default_options.saved_mesh_limits, limits(1_000_000));
     let with_limit = |max| default_options.clone().with_saved_mesh_limits(limits(max));
     let default = export(&default_options);
-    let under = export(&with_limit(20_291));
-    let at = export(&with_limit(20_292));
+    let under = export(&with_limit(47_658));
+    let at = export(&with_limit(47_659));
     assert!(
         under.1 > 0 && under.1 < at.1,
         "the largest graph is refused under the limit"
@@ -206,7 +208,7 @@ fn public_structural_whole_export_applies_the_saved_graph_limit() {
         at == default,
         "the admitting limit reproduces the default export"
     );
-    let off = export(&with_limit(20_292).with_saved_meshes(SavedMeshChoice::Off));
+    let off = export(&with_limit(47_659).with_saved_meshes(SavedMeshChoice::Off));
     assert_eq!(off.1, 0, "no saved-graphics pass runs with it off");
 }
 
@@ -251,8 +253,8 @@ fn public_structural_ifc_cli_uses_the_default_and_explicit_saved_limits() {
     };
     let default = export("default", None);
     let explicit_default = export("explicit-default", Some("1000000"));
-    let under = export("under", Some("20291"));
-    let at = export("at", Some("20292"));
+    let under = export("under", Some("47658"));
+    let at = export("at", Some("47659"));
     std::fs::remove_dir_all(&folder).expect("remove the outputs");
     let saved = |bytes: &[u8]| saved_bodies(&serde_json::from_slice(bytes).unwrap());
     assert!(saved(&under.1) > 0 && saved(&under.1) < saved(&at.1));

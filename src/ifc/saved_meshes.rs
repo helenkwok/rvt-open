@@ -106,7 +106,9 @@ const EMBED_HOST_REVIT_VERSIONS: std::ops::RangeInclusive<u32> = 2024..=2027;
 #[derive(Debug, Default, Clone, PartialEq, Eq, serde::Serialize)]
 #[non_exhaustive]
 pub struct SavedMeshReport {
-    /// Elements whose body was the record's bounding box.
+    /// Elements whose body was the record's bounding box, and the beams
+    /// drawn along their line and the columns whose body is another section
+    /// than their saved mesh's, which are drawn from it as a box is.
     pub candidates: usize,
     /// Of those, elements now drawn from their saved mesh.
     pub replaced: usize,
@@ -1034,9 +1036,19 @@ fn attach_batches(
                     && whole
                 {
                     // a body many times the beam's own mesh across its line is
-                    // a record box that holds more than the beam: drawn from
-                    // its mesh, as a box is.
-                    if box_section_holds_more(&model.entities[*index], &world.primitives) {
+                    // a record box that holds more than the beam, and a plain
+                    // rectangle its mesh fills well under is another section:
+                    // both drawn from the mesh, as a box is. A beam whose saved
+                    // graphics hold no surface (a family of void forms only,
+                    // which cuts its hosts and which Revit does not draw) keeps
+                    // its body, and says so.
+                    let entity = &model.entities[*index];
+                    if element.meshes.primitives.is_empty() {
+                        refusals.push((*index, SAVED_MESH_NO_MESH.to_string()));
+                    }
+                    if box_section_holds_more(entity, &world.primitives)
+                        || box_holds_hollow_mesh(entity, &element.meshes)
+                    {
                         report.candidates += 1;
                         mesh_body = Some([*index]);
                     } else if let Some(found) = beam_mesh_quantities(&world.primitives) {
@@ -1882,6 +1894,118 @@ fn box_section_holds_more(entity: &IfcEntity, primitives: &[Primitive]) -> bool 
         mesh.is_finite() && mesh > 0.0 && size > BEAM_BOX_SECTION_MESH_RATIO * mesh
     };
     exceeds(width, extent(across)) || exceeds(depth, extent(up))
+}
+
+/// How much of the rectangle a beam drawn along its line is swept as its own
+/// saved mesh must fill, section for section, for the rectangle to stay its
+/// body. A hollow, open or arched section modelled as structural framing (a
+/// ring, an arch, a light-gauge or open-web joist, a hollow section, a channel
+/// or an angle) fills well under that, and Revit draws the section the mesh
+/// holds. A plain rectangular beam's mesh can fill under it too: on Snowdon
+/// Towers' structural sample some rectangular concrete beams do, for a reason
+/// not read yet (their meshes are also shorter than their lines).
+const BEAM_SECTION_FILL_MIN: f64 = 0.9;
+
+/// How much of the rectangle `entity` (a beam drawn along its line as a plain
+/// `SectionWidth` by `SectionDepth` rectangle) its saved mesh `meshes` fills:
+/// the mesh's volume over its run along the line, divided by the rectangle's
+/// area. The mesh is moved into the model's frame first, its normals with it,
+/// as the volume orients its faces by them. The line runs at the beam's
+/// rotation in plan for a level extrusion, along its directrix for a sweep and
+/// along its axis for a placed extrusion. None where the body is not such a
+/// rectangle, or where the width, the depth, the line or the mesh's volume is
+/// missing.
+fn beam_section_fill(entity: &IfcEntity, meshes: &GraphicsMeshes) -> Option<f64> {
+    let IfcEntity::BuildingElement {
+        property_set: Some(set),
+        extrusion,
+        solid_shape,
+        rotation_radians,
+        ..
+    } = entity
+    else {
+        return None;
+    };
+    let rectangle = |profile: &ProfileDef| matches!(profile, ProfileDef::Rectangle { .. });
+    let unit = |v: [f64; 3]| {
+        let norm = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        (norm.is_finite() && norm > 0.0).then(|| [v[0] / norm, v[1] / norm, v[2] / norm])
+    };
+    let d = match solid_shape {
+        Some(SolidShape::SweptPath {
+            profile,
+            directrix_points_feet,
+            ..
+        }) if rectangle(profile) => match directrix_points_feet.as_slice() {
+            [a, b] => unit([b[0] - a[0], b[1] - a[1], b[2] - a[2]])?,
+            _ => return None,
+        },
+        Some(SolidShape::PlacedExtrusion { profile, axis, .. }) if rectangle(profile) => {
+            unit(*axis)?
+        }
+        None if extrusion
+            .as_ref()
+            .is_some_and(|e| e.profile_override.as_ref().is_none_or(rectangle)) =>
+        {
+            let (sin, cos) = rotation_radians.unwrap_or(0.0).sin_cos();
+            [cos, sin, 0.0]
+        }
+        _ => return None,
+    };
+    let length = |name: &str| {
+        set.properties
+            .iter()
+            .find(|property| property.name == name)
+            .and_then(|property| match property.value {
+                PropertyValue::LengthFeet(value) => Some(value),
+                _ => None,
+            })
+    };
+    let area = length("SectionWidth")? * length("SectionDepth")?;
+    let world = in_world_oriented(meshes);
+    let (mut sum, mut n) = ([0.0; 3], 0.0);
+    let (mut low, mut high) = (f64::INFINITY, f64::NEG_INFINITY);
+    for v in world.primitives.iter().flat_map(|p| p.vertices.iter()) {
+        sum = [sum[0] + v[0], sum[1] + v[1], sum[2] + v[2]];
+        n += 1.0;
+        let along = v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+        (low, high) = (low.min(along), high.max(along));
+    }
+    if n == 0.0 {
+        return None;
+    }
+    let volume = oriented_mesh_volume(&world.primitives, [sum[0] / n, sum[1] / n, sum[2] / n])?;
+    let run = high - low;
+    let fill = volume / (run * area);
+    (fill.is_finite() && area > 0.0 && run > 0.0).then_some(fill)
+}
+
+/// Whether `entity`, a beam drawn along its line as a plain rectangle, holds
+/// a saved mesh that fills less than [`BEAM_SECTION_FILL_MIN`] of that
+/// rectangle ([`beam_section_fill`]): its section is another shape, which the
+/// mesh draws and the rectangle does not. A beam drawn as an I or tube section,
+/// or any other profile, keeps that form, Revit's own for its section.
+///
+/// A beam not drawn as a level extrusion (swept along a sloped line, or
+/// extruded along a placed axis) is taken only when every face of its mesh is
+/// flat ([`all_faces_flat`]). A level beam is cut at its joins across its
+/// faces, and a cut across a curved face leaves the vertices its profile
+/// already has. A sloped beam is cut plumb, across its faces at a slant, and
+/// the curve that cut leaves on a curved face is drawn by the release that
+/// saved the file: on Autodesk's `rst_basic` sample, braces of a universal-beam
+/// type at 45 degrees hold meshes whose cut ends the 2025 to 2027 saves hold
+/// with fewer vertices than the 2024 save, so their bodies would differ by
+/// release. Flat faces cut at a slant give the same vertices in every save.
+fn box_holds_hollow_mesh(entity: &IfcEntity, meshes: &GraphicsMeshes) -> bool {
+    let level = matches!(
+        entity,
+        IfcEntity::BuildingElement {
+            solid_shape: None,
+            ..
+        }
+    );
+    (level || all_faces_flat(&meshes.primitives))
+        && beam_section_fill(entity, meshes).is_some_and(|fill| fill < BEAM_SECTION_FILL_MIN)
 }
 
 /// How far a column's box volume may differ from the volume of the mesh Revit
