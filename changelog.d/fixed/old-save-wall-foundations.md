@@ -7,4 +7,4 @@
   Revit's own export. A family instance of the category stays an `IfcFooting`
   on those saves, as Revit 2015's export writes one (BIMcollab's structural
   example, 16 of 16), and does not take 2024's `IfcSlab` `BASESLAB`. A wall
-  foundation on those saves still has no type and a generic name.
+  foundation on a 2015 to 2022 save still has no type and a generic name.

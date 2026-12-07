@@ -421,6 +421,11 @@ pub fn recover_partition_schema_mvp(
                 &mut out.products,
             ],
         );
+        // --- Wall foundations typed from their own native record, as on
+        // 2024 saves. The reader keeps its default releases, so this names
+        // 2023's; wall sweeps and ramps stay on 2024 alone and pipes are
+        // typed above. ---
+        attach_native_type_names(rf, revit_version, &mut out.products);
         // --- A Structural Foundations element's class, from its native
         // record, where the element record names none ---
         attach_native_foundation_classes(rf, revit_version, &mut out.products, &mut out.slabs);
