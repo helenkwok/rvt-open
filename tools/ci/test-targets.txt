@@ -183,6 +183,7 @@ real      spatial_property_sets
 real      resave_stable_ids
 real      shared_shapes
 real      stable_exports
+real      symbol_graphics corpus=nordic
 real      tapered_walls_2025
 real      type_global_ids
 real      typed_no_geometry_types
