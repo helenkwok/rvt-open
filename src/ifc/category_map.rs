@@ -555,17 +555,18 @@ pub fn lookup(revit_class: &str) -> Option<&'static Mapping> {
 /// as `IfcSlab` with `BASESLAB` and not as `IfcFooting`. Autodesk's
 /// exporter source (revit-ifc, CLEANROOM.md source 5, cited and not quoted)
 /// sends every `Floor` to `FloorExporter` whatever its category in
-/// `Exporter.cs`, and only a `WallFoundation` to `FootingExporter`; the class
-/// then comes from the class table, whose default maps Floors to `IfcSlab` and
-/// the Structural Foundations category to `IfcSlab` `BASESLAB`. A reporter's
+/// `Exporter.cs`, and only a `WallFoundation` to `FootingExporter`; any other
+/// element's class comes from Revit's export class table, which is not in that
+/// source, and the exports read write Floors as `IfcSlab` and the Structural
+/// Foundations category as `IfcSlab` `BASESLAB`. A reporter's
 /// Revit 2027 structural model, read with its Revit export (counts only),
 /// has 59 such floors that Revit writes as `IfcSlab`, with `BASESLAB` on the
 /// four types of them and none on the occurrences, which is what rvt-open's
 /// 2027 rule for slabs gives ([`predefined_type_left_out`]). No model with a
 /// Revit export that Measure holds has a foundation of any kind.
 ///
-/// A family instance of the category takes the same mapping: the exporter's
-/// source gives it its class from that table too, and Revit 2024's IFC4
+/// A family instance of the category takes the same mapping: it takes its
+/// class from that table too, and Revit 2024's IFC4
 /// exports of Autodesk's `rst_basic` and Snowdon Towers Structural samples
 /// write every one of their piles, round foundations and pile caps as
 /// `IfcSlab` `BASESLAB`. No isolated pad footing is in them.
