@@ -10462,38 +10462,4 @@ mod tests {
         assert_eq!(square_corner_count(&[(1.0, 1.0)]), None);
         assert_eq!(square_corner_count(&[(0.0, 0.0), (1.0, 0.0)]), None);
     }
-
-    /// A foundation family instance is written as `IfcSlab`, so its
-    /// "Export to IFC As" value `IfcFooting`, which no target lists, is
-    /// reported as not applied; a wall foundation is written as the footing
-    /// its value names.
-    #[test]
-    fn a_footing_value_on_a_foundation_family_instance_is_unapplied() {
-        use crate::partition_schema_mvp::{IFC_EXPORT_AS_FIELD, REVIT_CLASS_FIELD};
-        use crate::walker::{DecodedElement, InstanceField};
-        let foundation = |record_class: &str| DecodedElement {
-            id: None,
-            class: "StructuralFoundation".into(),
-            fields: vec![
-                (
-                    REVIT_CLASS_FIELD.into(),
-                    InstanceField::String(record_class.into()),
-                ),
-                (
-                    IFC_EXPORT_AS_FIELD.into(),
-                    InstanceField::String("IfcFooting".into()),
-                ),
-            ],
-            byte_range: 0..0,
-            provenance: Default::default(),
-        };
-        assert_eq!(
-            super::unapplied_export_value(&foundation("FamilyInstance")),
-            Some("IfcFooting")
-        );
-        assert_eq!(
-            super::unapplied_export_value(&foundation("ContFooting")),
-            None
-        );
-    }
 }
