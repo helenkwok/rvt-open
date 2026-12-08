@@ -391,16 +391,17 @@ impl Walk<'_> {
         not_printed: bool,
         embedded: bool,
     ) {
-        if depth > MAX_DEPTH {
-            self.note(index, "nesting limit");
-            return;
-        }
+        // Every visit counts, those past the nesting limit too.
         self.visits += 1;
         if self.stopped || self.visits > MAX_VISITS || self.out.points.len() > MAX_POINTS {
             if !self.stopped {
                 self.stopped = true;
                 self.note(index, "traversal limit");
             }
+            return;
+        }
+        if depth > MAX_DEPTH {
+            self.note(index, "nesting limit");
             return;
         }
         let object = &self.graph.objects[index];
@@ -441,6 +442,9 @@ impl Walk<'_> {
             self.targets(index, "m_subNodes")
         };
         for child in children {
+            if self.stopped {
+                break;
+            }
             self.visit(child, &chain, matrix, depth + 1, not_printed, embedded);
         }
     }

@@ -99,6 +99,42 @@ fn a_branch_named_from_many_places_stops_at_the_traversal_limit() {
 }
 
 #[test]
+fn fan_out_past_the_nesting_limit_counts_against_the_traversal_limit() {
+    // 64 groups, each naming the next twice, reach a group at the nesting
+    // limit by 2^64 paths; it names 16 children, each past the limit.
+    let mut objects = vec![
+        (
+            "GGroup",
+            json!({"m_GInfo": {"m_flags": 0}, "m_subNodes": [ptr(10), ptr(20)]})
+        );
+        64
+    ];
+    let fan: Vec<Value> = (1..=16).map(|k| ptr(10 * k)).collect();
+    objects.push((
+        "GGroup",
+        json!({"m_GInfo": {"m_flags": 0}, "m_subNodes": fan}),
+    ));
+    objects.push(line());
+    let mut edges: Vec<_> = (0..64)
+        .flat_map(|i| [(i, 10, i + 1), (i, 20, i + 1)])
+        .collect();
+    edges.extend((1..=16).map(|k| (64, 10 * k, 65)));
+    let symbol = symbol_graphics::decode(&graph(&objects, &edges));
+    let limits = symbol
+        .diagnostics
+        .iter()
+        .filter(|d| d.ends_with("traversal limit"))
+        .count();
+    assert_eq!(limits, 1, "the walk stops once");
+    assert!(
+        symbol.diagnostics.len() <= 1_000_001,
+        "every nesting-limit visit is charged: {} diagnostics",
+        symbol.diagnostics.len()
+    );
+    assert!(symbol.primitives.is_empty(), "the line is past the limit");
+}
+
+#[test]
 fn a_filter_placed_in_two_frames_keeps_each_frames_direction() {
     // The root holds a filter and an embedded symbol that places the same
     // filter turned a quarter about Z (+X to +Y).
