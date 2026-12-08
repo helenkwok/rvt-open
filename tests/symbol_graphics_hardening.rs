@@ -135,6 +135,73 @@ fn fan_out_past_the_nesting_limit_counts_against_the_traversal_limit() {
 }
 
 #[test]
+fn a_solid_under_two_filters_is_a_primitive_under_each() {
+    // The root names filter A, filter B and filter A again; both filters
+    // name one Geometry, whose one face is not read.
+    let filter = (
+        "GFilter",
+        json!({"m_GInfo": {"m_flags": 0}, "m_oConditions": [ptr(10)], "m_subNodes": [ptr(20)]}),
+    );
+    let condition = |param: i64| {
+        (
+            "GConditionInt",
+            json!({"m_comp": 0, "m_param": param, "m_value": 1}),
+        )
+    };
+    let g = graph(
+        &[
+            (
+                "GElement",
+                json!({"m_GInfo": {"m_flags": 0}, "m_subNodes": [ptr(10), ptr(20), ptr(30)]}),
+            ),
+            filter.clone(),
+            condition(3),
+            filter,
+            condition(4),
+            (
+                "Geometry",
+                json!({"m_GInfo": {"m_flags": 0}, "m_pFaces": [ptr(10)]}),
+            ),
+            (
+                "Face",
+                json!({"m_pFirstLoop": {"class_tag": null, "offset": 0, "pointer_token": 0}}),
+            ),
+        ],
+        &[
+            (0, 10, 1),
+            (0, 20, 3),
+            (0, 30, 1),
+            (1, 10, 2),
+            (1, 20, 5),
+            (3, 10, 4),
+            (3, 20, 5),
+            (5, 10, 6),
+        ],
+    );
+    let symbol = symbol_graphics::decode(&g);
+    let solids: Vec<_> = symbol
+        .primitives
+        .iter()
+        .map(|p| {
+            (
+                p.kind,
+                p.object_index,
+                symbol.chains[p.chain as usize].clone(),
+                p.faces_unread,
+            )
+        })
+        .collect();
+    assert_eq!(
+        solids,
+        [
+            (PrimitiveKind::Solid, 5, vec![0], 1),
+            (PrimitiveKind::Solid, 5, vec![1], 1),
+        ],
+        "one primitive per condition chain, the repeat under filter A read once"
+    );
+}
+
+#[test]
 fn a_filter_placed_in_two_frames_keeps_each_frames_direction() {
     // The root holds a filter and an embedded symbol that places the same
     // filter turned a quarter about Z (+X to +Y).

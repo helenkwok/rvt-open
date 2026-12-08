@@ -8,7 +8,9 @@
 //! module reads one symbol's tree into flat arrays, in the symbol's own
 //! frame, with nothing settled that depends on the view:
 //!
-//! - every curve as points, every solid as triangles grouped by face;
+//! - every curve as points, every solid as triangles grouped by face; a
+//!   solid reached under two placements, condition chains or branch flags
+//!   is a primitive under each;
 //! - each primitive's graphics style (`m_GInfo.m_categoryId`, a `GStyleElem`
 //!   id, which gives its subcategory) and `m_GInfo.m_flags`;
 //! - the chain of `GFilter` conditions on its way, as stored (`GConditionDir`,
@@ -55,7 +57,7 @@ pub const BOUNDED_CURVE: u64 = 0x100_0000;
 pub const NOT_PRINTED_BRANCH: u64 = 0x20;
 /// The nesting a walk follows before it stops.
 const MAX_DEPTH: usize = 64;
-/// The nodes one walk visits, and the curve points it emits, before it
+/// The nodes one walk visits, and the points and vertices it emits, before it
 /// stops: a tree that names a branch from several places is walked once
 /// per path, so depth alone does not bound it.
 const MAX_VISITS: usize = 1_000_000;
@@ -295,6 +297,7 @@ pub fn decode(graph: &ObjectGraph) -> SymbolGraphics {
         conditions: HashMap::new(),
         chains: HashMap::from([(Vec::new(), 0)]),
         solids: HashSet::new(),
+        empty: HashSet::new(),
         visits: 0,
         stopped: false,
     };
@@ -311,8 +314,12 @@ struct Walk<'a> {
     /// bits of their direction in the symbol's frame.
     conditions: HashMap<(usize, Option<[u64; 3]>), u32>,
     chains: HashMap<Vec<u32>, u32>,
-    /// Solids already read: a `Geometry` reached twice is read once.
-    solids: HashSet<usize>,
+    /// Solids already read, by object, placement, condition chain and
+    /// branch flags: a `Geometry` reached twice the same way is read once,
+    /// one reached under another placement, chain or flag again.
+    solids: HashSet<(usize, [u64; 16], u32, bool, bool)>,
+    /// `Geometry` objects already counted in `out.empty_solids`.
+    empty: HashSet<usize>,
     visits: usize,
     /// Whether the walk ran out of [`MAX_VISITS`] or [`MAX_POINTS`].
     stopped: bool,
@@ -393,7 +400,8 @@ impl Walk<'_> {
     ) {
         // Every visit counts, those past the nesting limit too.
         self.visits += 1;
-        if self.stopped || self.visits > MAX_VISITS || self.out.points.len() > MAX_POINTS {
+        let emitted = self.out.points.len() + self.out.vertices.len();
+        if self.stopped || self.visits > MAX_VISITS || emitted > MAX_POINTS {
             if !self.stopped {
                 self.stopped = true;
                 self.note(index, "traversal limit");
@@ -422,7 +430,9 @@ impl Walk<'_> {
                 return;
             }
             "Geometry" => {
-                if self.solids.insert(index) {
+                let placement: [u64; 16] = std::array::from_fn(|k| matrix[k / 4][k % 4].to_bits());
+                let key = (index, placement, self.chain(&chain), not_printed, embedded);
+                if self.solids.insert(key) {
                     self.solid(index, &chain, matrix, not_printed, embedded);
                 }
                 return;
@@ -510,7 +520,9 @@ impl Walk<'_> {
         let mut unread = 0;
         let faces = self.targets(index, "m_pFaces");
         if faces.is_empty() {
-            self.out.empty_solids += 1;
+            if self.empty.insert(index) {
+                self.out.empty_solids += 1;
+            }
             return;
         }
         for face in faces {
