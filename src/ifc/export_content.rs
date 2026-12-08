@@ -1159,12 +1159,11 @@ pub fn append_typed_production_elements(
         }
         let effective = ifc_export_override(&decoded).unwrap_or(mapping);
         let ifc_type = effective.ifc_type.to_string();
-        if let Some(id) = decoded.id.filter(|_| {
-            decoded
-                .fields
-                .iter()
-                .any(|(name, _)| name == crate::partition_schema_mvp::STAIR_RUN_SKETCHED_FIELD)
-        }) {
+        let sketched_run = decoded
+            .fields
+            .iter()
+            .any(|(name, _)| name == crate::partition_schema_mvp::STAIR_RUN_SKETCHED_FIELD);
+        if let Some(id) = decoded.id.filter(|_| sketched_run) {
             out.sketched_runs.insert(id);
         }
         let family_space = space_by_export_value(&decoded);
@@ -1222,8 +1221,10 @@ pub fn append_typed_production_elements(
                 _ => None,
             })
             .or_else(|| {
-                // a flight takes the shape its treads give.
-                (effective.ifc_type == "IFCSTAIRFLIGHT")
+                // a flight takes the shape its treads give, but a sketched
+                // run's flight is named by its style, which IFC4 has no
+                // member for: it stays `NOTDEFINED` whatever its treads give.
+                (effective.ifc_type == "IFCSTAIRFLIGHT" && !sketched_run)
                     .then(|| {
                         decoded.fields.iter().find_map(|(name, value)| match value {
                             InstanceField::Integer { value, .. }

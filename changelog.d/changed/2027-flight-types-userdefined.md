@@ -6,6 +6,8 @@
   from the run cell its native record holds. Winder runs, which Revit names
   `WINDER`, and runs whose record isn't read stay `NOTDEFINED`, and so do stair
   types. An exporter older than 27.3 still writes `NOTDEFINED`, and the file
-  doesn't say which exporter read it. `IfcModel` gains `sketched_runs`: code
+  doesn't say which exporter read it. On every release, a sketched run's
+  flight is `NOTDEFINED` even where all its treads give one shape, as Revit
+  names a flight by its run's style (no model read so far has such a run). `IfcModel` gains `sketched_runs`: code
   that builds an `IfcModel` with a struct literal naming every field adds it,
   or uses `..Default::default()`.
