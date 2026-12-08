@@ -6643,9 +6643,16 @@ pub(super) fn type_object_plan(
             .ok()
             .and_then(|id| category_of.get(&id))
         {
+            // A flight type made `USERDEFINED` from `NOTDEFINED` lends its
+            // tail as it was given, so an unused type stays `NOTDEFINED`.
+            let tail = if t.userdefined_from_notdefined {
+                ".NOTDEFINED.".to_string()
+            } else {
+                t.tail.clone()
+            };
             placed_entity
                 .entry(*category)
-                .or_insert_with(|| (t.occurrence.clone(), t.entity.clone(), t.tail.clone()));
+                .or_insert_with(|| (t.occurrence.clone(), t.entity.clone(), tail));
         }
     }
     let class_of: HashMap<u32, &str> = model
