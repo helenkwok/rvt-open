@@ -226,6 +226,7 @@ contract  hermite_surface_faces
 contract  ifc_synthetic_project
 contract  ifc_synthetic_structural
 contract  json_schema_contracts
+contract  late_framing_members
 contract  material_textures
 contract  measure_scorer_names
 real      memory_staging
