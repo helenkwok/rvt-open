@@ -1106,37 +1106,8 @@ pub fn append_typed_production_elements(
         // is a slab, not a footing, a wall foundation is a strip footing, and a
         // horizontal bracing is a member, not a beam; the record names its own
         // class and a framing instance its usage.
-        let record_class = decoded.fields.iter().find_map(|(name, value)| match value {
-            InstanceField::String(text)
-                if name == crate::partition_schema_mvp::REVIT_CLASS_FIELD =>
-            {
-                Some(text.as_str())
-            }
-            _ => None,
-        });
-        let structural_usage = decoded.fields.iter().find_map(|(name, value)| match value {
-            InstanceField::Integer { value, .. }
-                if name == crate::partition_schema_mvp::STRUCT_USAGE_FIELD =>
-            {
-                u64::try_from(*value).ok()
-            }
-            _ => None,
-        });
-        let mapping =
-            category_map::lookup_for_record(&decoded.class, record_class, structural_usage).map(
-                |mapping| {
-                    // a bracing measured as `BRACE` types as one.
-                    let brace = decoded.fields.iter().any(|(name, value)| {
-                        name == crate::partition_schema_mvp::BRACE_TYPE_FIELD
-                            && matches!(value, InstanceField::Bool(true))
-                    });
-                    if brace && std::ptr::eq(mapping, &category_map::HORIZONTAL_BRACING_MEMBER) {
-                        &category_map::HORIZONTAL_BRACING_BRACE
-                    } else {
-                        mapping
-                    }
-                },
-            );
+        let record_class = record_class(&decoded);
+        let mapping = record_mapping(&decoded);
         if mapping.is_none() && policy.require_mapped_ifc_type {
             continue;
         }
@@ -1878,7 +1849,11 @@ pub fn append_typed_production_elements(
         }
         let opening_name = (!void_bodies.is_empty() || !profile_openings.is_empty())
             .then(|| host_opening_name(&decoded, &name));
-        if matches!(ifc_type.as_str(), "IFCSLAB" | "IFCCOVERING") {
+        // a shaft cuts floors, roofs and ceilings, not a family instance
+        // such as a pile cap that is written as a slab.
+        if matches!(ifc_type.as_str(), "IFCSLAB" | "IFCCOVERING")
+            && record_class != Some("FamilyInstance")
+        {
             if let Some(record_box) = record_box(&decoded) {
                 shaft_hosts.push((entity_index, record_box, host_opening_name(&decoded, &name)));
             }
@@ -5772,6 +5747,43 @@ fn space_covering_property_set(decoded: &DecodedElement) -> Option<PropertySet> 
 /// [`category_map::lookup_export_override`] recognises the value, and
 /// Revit's exporter of the file's release acts on it for this element
 /// ([`category_map::export_override_applies`]).
+/// The class an element's record names for itself (`FamilyInstance`,
+/// `Floor`, `ContFooting`), where the record stores one.
+fn record_class(decoded: &DecodedElement) -> Option<&str> {
+    decoded.fields.iter().find_map(|(name, value)| match value {
+        InstanceField::String(text) if name == crate::partition_schema_mvp::REVIT_CLASS_FIELD => {
+            Some(text.as_str())
+        }
+        _ => None,
+    })
+}
+
+/// The mapping the export writes an element with before any "Export to IFC
+/// As" value: [`category_map::lookup_for_record`] from the record's own
+/// class and a framing instance's structural usage, with a horizontal
+/// bracing measured as `BRACE` typed as one.
+fn record_mapping(decoded: &DecodedElement) -> Option<&'static category_map::Mapping> {
+    let structural_usage = decoded.fields.iter().find_map(|(name, value)| match value {
+        InstanceField::Integer { value, .. }
+            if name == crate::partition_schema_mvp::STRUCT_USAGE_FIELD =>
+        {
+            u64::try_from(*value).ok()
+        }
+        _ => None,
+    });
+    let mapping =
+        category_map::lookup_for_record(&decoded.class, record_class(decoded), structural_usage)?;
+    let brace = decoded.fields.iter().any(|(name, value)| {
+        name == crate::partition_schema_mvp::BRACE_TYPE_FIELD
+            && matches!(value, InstanceField::Bool(true))
+    });
+    if brace && std::ptr::eq(mapping, &category_map::HORIZONTAL_BRACING_MEMBER) {
+        Some(&category_map::HORIZONTAL_BRACING_BRACE)
+    } else {
+        Some(mapping)
+    }
+}
+
 fn ifc_export_override(decoded: &DecodedElement) -> Option<&'static category_map::Mapping> {
     let release = decoded.fields.iter().find_map(|(name, value)| match value {
         InstanceField::Integer { value, .. }
@@ -5817,7 +5829,7 @@ pub(crate) fn unapplied_export_value(decoded: &DecodedElement) -> Option<&str> {
     {
         return None;
     }
-    let mapping = category_map::lookup(&decoded.class)?;
+    let mapping = record_mapping(decoded)?;
     let value = decoded
         .fields
         .iter()
@@ -10449,5 +10461,39 @@ mod tests {
         assert_eq!(square_corner_count(&[]), Some(0));
         assert_eq!(square_corner_count(&[(1.0, 1.0)]), None);
         assert_eq!(square_corner_count(&[(0.0, 0.0), (1.0, 0.0)]), None);
+    }
+
+    /// A foundation family instance is written as `IfcSlab`, so its
+    /// "Export to IFC As" value `IfcFooting`, which no target lists, is
+    /// reported as not applied; a wall foundation is written as the footing
+    /// its value names.
+    #[test]
+    fn a_footing_value_on_a_foundation_family_instance_is_unapplied() {
+        use crate::partition_schema_mvp::{IFC_EXPORT_AS_FIELD, REVIT_CLASS_FIELD};
+        use crate::walker::{DecodedElement, InstanceField};
+        let foundation = |record_class: &str| DecodedElement {
+            id: None,
+            class: "StructuralFoundation".into(),
+            fields: vec![
+                (
+                    REVIT_CLASS_FIELD.into(),
+                    InstanceField::String(record_class.into()),
+                ),
+                (
+                    IFC_EXPORT_AS_FIELD.into(),
+                    InstanceField::String("IfcFooting".into()),
+                ),
+            ],
+            byte_range: 0..0,
+            provenance: Default::default(),
+        };
+        assert_eq!(
+            super::unapplied_export_value(&foundation("FamilyInstance")),
+            Some("IfcFooting")
+        );
+        assert_eq!(
+            super::unapplied_export_value(&foundation("ContFooting")),
+            None
+        );
     }
 }

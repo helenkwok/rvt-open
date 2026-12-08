@@ -12,3 +12,6 @@
   Bodies, placements and storeys are unchanged; a slab takes an
   `IfcSlabType` and `Pset_SlabCommon`, and on a 2027 save its `BASESLAB` is
   on its type only, as for other slabs. Saves of 2015 to 2023 are as before.
+  A shaft does not cut a foundation family instance written as a slab, as
+  in Revit, where a shaft cuts floors, roofs and ceilings; and an "Export
+  to IFC As" value of `IfcFooting` on one is reported as not applied.
