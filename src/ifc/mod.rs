@@ -2032,12 +2032,12 @@ fn export_rvt_doc_reporting(
         element_flips,
         _,
         body_pieces,
-        type_entity_sets,
+        mut type_entity_sets,
         record_handoffs,
         port_joins_left_out,
         container_ramps,
         ramp_flight_widths,
-        framing_members,
+        mut framing_members,
     ) = append_production_walker_elements(
         rf,
         &mut entities,
@@ -2162,7 +2162,15 @@ fn export_rvt_doc_reporting(
     // no-geometry modes (where no record bbox was attached in the
     // first place) find nothing to bind and change nothing.
     // which treats every framing element as a beam.
-    apply_framing_classes(rf, file_release(&bfi), &mut entities, convention);
+    let late_members = apply_framing_classes(rf, file_release(&bfi), &mut entities, convention);
+    // what the walk gave those as beams, they take as members.
+    export_content::reconcile_late_framing_members(
+        &mut entities,
+        &late_members,
+        &element_type_ids,
+        &mut framing_members,
+        &mut type_entity_sets,
+    );
     // "IFC Predefined Type" is unset.
     // rooms', areas' and zones' stored facts, through the schema.
     crate::control::stage("rooms, spaces");
@@ -4695,12 +4703,14 @@ fn apply_space_predefined_types(
     }
 }
 
+/// Returns the indices of the elements it turns from `IfcBeam` into `IfcMember`.
 fn apply_framing_classes(
     rf: &mut crate::RevitFile,
     revit_version: u32,
     entities: &mut [entities::IfcEntity],
     convention: ExportConvention,
-) {
+) -> std::collections::BTreeSet<usize> {
+    let mut members = std::collections::BTreeSet::new();
     let wanted: std::collections::BTreeSet<u32> = entities
         .iter()
         .filter_map(|entity| match entity {
@@ -4714,7 +4724,7 @@ fn apply_framing_classes(
         .collect();
     let layouts = crate::partition_framing_types::scan_framing_layouts(rf, revit_version, &wanted)
         .unwrap_or_default();
-    for entity in entities.iter_mut() {
+    for (index, entity) in entities.iter_mut().enumerate() {
         let entities::IfcEntity::BuildingElement {
             ifc_type,
             type_guid,
@@ -4741,9 +4751,13 @@ fn apply_framing_classes(
             continue;
         }
         let (class, predefined) = convention.framing_class(*layout);
+        if class == "IFCMEMBER" {
+            members.insert(index);
+        }
         *ifc_type = class.to_string();
         *predefined_type = Some(predefined.to_string());
     }
+    members
 }
 
 /// Contain each element in the storey of the Revit

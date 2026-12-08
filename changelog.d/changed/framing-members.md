@@ -7,4 +7,5 @@
   2024's export of `rst_advanced` 2019 gives its 22 framing members and their
   types those sets, with the names it writes on its beams. Curtain mullions
   and stair stringers keep their own. `tools/re/framing_usage_vs_ifc.py`
-  pairs an export's framing with Revit's by `Tag`.
+  pairs an export's framing with Revit's by `Tag`. A brace that rvt-open
+  turns into a member by its type's layout, after the walk, gets them too.

@@ -4067,6 +4067,75 @@ pub(crate) fn framing_sets(ifc_type: &str, class: &str) -> Option<FramingSets> {
     }
 }
 
+/// Give the framing elements a later pass turns from `IfcBeam` into `IfcMember`
+/// (the `entities` at `moved`, braces by their type's layout) what the walk gives
+/// a framing member it writes as `IfcMember` ([`framing_sets`]): their beam
+/// common and base quantity sets become the member's, a standard set that does
+/// not apply to `IfcMember` (`Pset_ReinforcementBarPitchOfBeam`) is emptied, so it
+/// is not written, the saved-mesh pass counts them among `framing_members`, and
+/// their type's sets move to its `IfcMemberType`, its beam common set renamed.
+pub(crate) fn reconcile_late_framing_members(
+    entities: &mut [entities::IfcEntity],
+    moved: &std::collections::BTreeSet<usize>,
+    element_type_ids: &BTreeMap<u32, u32>,
+    framing_members: &mut std::collections::BTreeSet<u32>,
+    type_entity_sets: &mut BTreeMap<u32, BTreeMap<String, Vec<PropertySet>>>,
+) {
+    use super::standard_property_sets as sps;
+    const CLASS: &str = "StructuralFraming";
+    let (Some(beam), Some(member)) = (
+        framing_sets("IFCBEAM", CLASS),
+        framing_sets("IFCMEMBER", CLASS),
+    ) else {
+        return;
+    };
+    let rename = |set: &mut PropertySet| {
+        if set.name == beam.common {
+            set.name = member.common.into();
+        } else if set.name == beam.quantities {
+            set.name = member.quantities.into();
+        }
+    };
+    for &index in moved {
+        let Some(entities::IfcEntity::BuildingElement {
+            type_guid: Some(tag),
+            ..
+        }) = entities.get(index)
+        else {
+            continue;
+        };
+        let Ok(id) = tag.parse::<u32>() else {
+            continue;
+        };
+        framing_members.insert(id);
+        let Some(by_entity) = element_type_ids
+            .get(&id)
+            .and_then(|type_id| type_entity_sets.get_mut(type_id))
+        else {
+            continue;
+        };
+        if let Some(mut sets) = by_entity.get("IFCBEAMTYPE").cloned() {
+            sets.iter_mut().for_each(rename);
+            by_entity.entry("IFCMEMBERTYPE".into()).or_insert(sets);
+        }
+    }
+    for entity in entities.iter_mut() {
+        let entities::IfcEntity::ElementPropertySet { element, set } = entity else {
+            continue;
+        };
+        if !moved.contains(element) {
+            continue;
+        }
+        rename(set);
+        let standard = sps::STANDARD_PROPERTY_SETS
+            .iter()
+            .any(|standard| standard.name == set.name);
+        if standard && !sps::applies_to(&set.name, "IFCMEMBER", None) {
+            set.properties.clear();
+        }
+    }
+}
+
 /// Add a beam's `Qto_BeamBaseQuantities.Length` to `sets`: the
 /// length of its location line. Revit's export writes it as the
 /// length of the beam's `Axis` curve: on each of the BIM4LCA office's 8 beams,
@@ -10491,5 +10560,113 @@ mod tests {
         assert_eq!(square_corner_count(&[]), Some(0));
         assert_eq!(square_corner_count(&[(1.0, 1.0)]), None);
         assert_eq!(square_corner_count(&[(0.0, 0.0), (1.0, 0.0)]), None);
+    }
+}
+
+#[cfg(test)]
+mod late_framing_member_tests {
+    use super::entities::{IfcEntity, Property, PropertySet, PropertyValue};
+    use super::reconcile_late_framing_members;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    fn set(name: &str, property: &str) -> PropertySet {
+        PropertySet {
+            name: name.into(),
+            properties: vec![Property {
+                name: property.into(),
+                value: PropertyValue::Boolean(true),
+            }],
+        }
+    }
+
+    fn brace(tag: &str) -> IfcEntity {
+        IfcEntity::BuildingElement {
+            ifc_type: "IFCMEMBER".into(),
+            name: "brace".into(),
+            type_guid: Some(tag.into()),
+            predefined_type: Some("BRACE".into()),
+            storey_index: None,
+            material_index: None,
+            property_set: None,
+            location_feet: None,
+            rotation_radians: None,
+            extrusion: None,
+            host_element_index: None,
+            material_layer_set_index: None,
+            material_profile_set_index: None,
+            solid_shape: None,
+            representation_map_index: None,
+        }
+    }
+
+    /// A brace the layout pass turns into a member after the walk takes a
+    /// member's sets, joins the framing members, and its type's common set moves
+    /// to its `IfcMemberType`; an element it did not move keeps its beam sets.
+    #[test]
+    fn a_late_member_takes_a_members_sets() {
+        let mut entities = vec![
+            brace("7"),
+            IfcEntity::ElementPropertySet {
+                element: 0,
+                set: set("Pset_BeamCommon", "LoadBearing"),
+            },
+            IfcEntity::ElementPropertySet {
+                element: 0,
+                set: set("Qto_BeamBaseQuantities", "Length"),
+            },
+            IfcEntity::ElementPropertySet {
+                element: 0,
+                set: set("Pset_ReinforcementBarPitchOfBeam", "Reference"),
+            },
+            IfcEntity::ElementPropertySet {
+                element: 0,
+                set: set(super::REVIT_OTHER_SET, "Category"),
+            },
+            brace("8"),
+            IfcEntity::ElementPropertySet {
+                element: 5,
+                set: set("Pset_BeamCommon", "LoadBearing"),
+            },
+        ];
+        let moved = BTreeSet::from([0]);
+        let element_type_ids = BTreeMap::from([(7, 70)]);
+        let mut framing_members = BTreeSet::new();
+        let mut type_entity_sets = BTreeMap::from([(
+            70,
+            BTreeMap::from([(
+                "IFCBEAMTYPE".to_string(),
+                vec![set("Pset_BeamCommon", "LoadBearing")],
+            )]),
+        )]);
+        reconcile_late_framing_members(
+            &mut entities,
+            &moved,
+            &element_type_ids,
+            &mut framing_members,
+            &mut type_entity_sets,
+        );
+        let sets: Vec<(usize, &str, usize)> = entities
+            .iter()
+            .filter_map(|entity| match entity {
+                IfcEntity::ElementPropertySet { element, set } => {
+                    Some((*element, set.name.as_str(), set.properties.len()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sets,
+            vec![
+                (0, "Pset_MemberCommon", 1),
+                (0, "Qto_MemberBaseQuantities", 1),
+                (0, "Pset_ReinforcementBarPitchOfBeam", 0),
+                (0, super::REVIT_OTHER_SET, 1),
+                (5, "Pset_BeamCommon", 1),
+            ]
+        );
+        assert_eq!(framing_members, BTreeSet::from([7]));
+        let member_type = &type_entity_sets[&70]["IFCMEMBERTYPE"];
+        assert_eq!(member_type.len(), 1);
+        assert_eq!(member_type[0].name, "Pset_MemberCommon");
     }
 }

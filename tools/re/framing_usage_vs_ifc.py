@@ -21,8 +21,8 @@ and IFC names only. Needs IfcOpenShell (the version
 tools/ci/requirements-ifc.txt pins).
 """
 
+import argparse
 import collections
-import sys
 
 import ifcopenshell
 import ifcopenshell.util.element
@@ -86,11 +86,15 @@ def set_census(name, model):
 
 
 def main():
-    args = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
-    if len(args) != 2:
-        sys.exit(__doc__)
-    listing = "--list" in sys.argv[1:]
-    ours_model, theirs_model = (ifcopenshell.open(path) for path in args)
+    parser = argparse.ArgumentParser(
+        description=__doc__.split("\n\n", 1)[0],
+    )
+    parser.add_argument("ours", help="rvt-open's export")
+    parser.add_argument("theirs", help="Revit's export of the same model")
+    parser.add_argument("--list", action="store_true", help="print each Tag whose class differs")
+    args = parser.parse_args()
+    listing = args.list
+    ours_model, theirs_model = (ifcopenshell.open(path) for path in (args.ours, args.theirs))
     ours, theirs = by_tag(ours_model), by_tag(theirs_model)
     tags = {
         tag

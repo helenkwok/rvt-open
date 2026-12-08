@@ -147,7 +147,7 @@ Column definitions:
 | Ramp | IfcRamp | yes | no helper | yes | no helper | n/a |
 | Column | IfcColumn (COLUMN) | yes | no helper | yes | no helper | n/a |
 | StructuralColumn | IfcColumn (COLUMN) | yes | no helper | yes | no helper | n/a |
-| StructuralFraming | IfcBeam (BEAM); of stored usage 8 or 12, IfcMember (12 with BRACE) | yes | no helper | yes | no helper | n/a |
+| StructuralFraming | IfcBeam (BEAM); in the production export (`rvt-ifc`), of stored usage 8 or 12, IfcMember (12 with BRACE): `build_ifc_model` maps by class alone | yes | no helper | yes | no helper | n/a |
 | StructuralFoundation | IfcFooting; a floor of the category is `IfcSlab` (`BASESLAB`) | yes | no helper | yes | no helper | n/a |
 | Rebar | IfcReinforcingBar | yes | no helper | yes | no helper | n/a |
 | Room | IfcSpace (SPACE) | yes | no helper | n/a | no helper | n/a |
