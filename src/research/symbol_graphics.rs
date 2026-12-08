@@ -13,7 +13,8 @@
 //!   id, which gives its subcategory) and `m_GInfo.m_flags`;
 //! - the chain of `GFilter` conditions on its way, as stored (`GConditionDir`,
 //!   `GConditionInt`, `GConditionCut` and any other), kept for the caller to
-//!   test against a view, not tested here;
+//!   test against a view, not tested here; a direction is in the symbol's
+//!   frame, like the geometry;
 //! - a nested family instance as its symbol's id and transform, not its
 //!   graphics, so a symbol many others place is read once. An embedded
 //!   symbol (`m_oEmbeddedSymbolGRep`) has no id of its own: its graphics are
@@ -54,6 +55,14 @@ pub const BOUNDED_CURVE: u64 = 0x100_0000;
 pub const NOT_PRINTED_BRANCH: u64 = 0x20;
 /// The nesting a walk follows before it stops.
 const MAX_DEPTH: usize = 64;
+/// The nodes one walk visits, and the curve points it emits, before it
+/// stops: a tree that names a branch from several places is walked once
+/// per path, so depth alone does not bound it.
+const MAX_VISITS: usize = 1_000_000;
+const MAX_POINTS: usize = 4_000_000;
+/// The most samples one curve is read at; a parameter range that needs
+/// more (a whole turn needs 65) is not read.
+pub const MAX_CURVE_SAMPLES: usize = 4096;
 
 /// Row-major 4x4 affine transform, column vectors, feet.
 pub type Transform = [[f64; 4]; 4];
@@ -158,7 +167,9 @@ pub struct Condition {
     pub comparison: Option<i64>,
     /// `m_negateDirCondition`.
     pub negate: bool,
-    /// `m_dir`.
+    /// `m_dir`, in the symbol's frame: an embedded symbol's transform on
+    /// the filter's way is applied, so one filter placed in two frames
+    /// gives two conditions.
     pub direction: Option<[f64; 3]>,
     /// `GConditionInt`'s `m_param` (3: the view's detail level) and
     /// `m_value`.
@@ -284,6 +295,8 @@ pub fn decode(graph: &ObjectGraph) -> SymbolGraphics {
         conditions: HashMap::new(),
         chains: HashMap::from([(Vec::new(), 0)]),
         solids: HashSet::new(),
+        visits: 0,
+        stopped: false,
     };
     if !graph.objects.is_empty() {
         walk.visit(0, &[], IDENTITY, 0, false, false);
@@ -294,11 +307,15 @@ pub fn decode(graph: &ObjectGraph) -> SymbolGraphics {
 struct Walk<'a> {
     graph: &'a ObjectGraph,
     out: SymbolGraphics,
-    /// Condition objects already in `out.conditions`, by object index.
-    conditions: HashMap<usize, u32>,
+    /// Conditions already in `out.conditions`, by object index and the
+    /// bits of their direction in the symbol's frame.
+    conditions: HashMap<(usize, Option<[u64; 3]>), u32>,
     chains: HashMap<Vec<u32>, u32>,
     /// Solids already read: a `Geometry` reached twice is read once.
     solids: HashSet<usize>,
+    visits: usize,
+    /// Whether the walk ran out of [`MAX_VISITS`] or [`MAX_POINTS`].
+    stopped: bool,
 }
 
 impl Walk<'_> {
@@ -338,12 +355,14 @@ impl Walk<'_> {
         id
     }
 
-    fn condition(&mut self, index: usize) -> u32 {
-        if let Some(&id) = self.conditions.get(&index) {
-            return id;
-        }
+    fn condition(&mut self, index: usize, matrix: &Transform) -> u32 {
         let object = &self.graph.objects[index];
         let f = &object.fields;
+        let direction = vector(&f["m_dir"]).map(|d| linear(matrix, d));
+        let key = (index, direction.map(|d| d.map(f64::to_bits)));
+        if let Some(&id) = self.conditions.get(&key) {
+            return id;
+        }
         let range = match (f["m_rangeLo"].as_f64(), f["m_rangeHi"].as_f64()) {
             (Some(lo), Some(hi)) => Some([lo, hi]),
             _ => None,
@@ -352,14 +371,14 @@ impl Walk<'_> {
             class: object.class_name.clone(),
             comparison: f["m_comp"].as_i64(),
             negate: f["m_negateDirCondition"].as_bool().unwrap_or(false),
-            direction: vector(&f["m_dir"]),
+            direction,
             parameter: f["m_param"].as_i64(),
             value: f["m_value"].as_i64(),
             range,
         };
         let id = self.out.conditions.len() as u32;
         self.out.conditions.push(condition);
-        self.conditions.insert(index, id);
+        self.conditions.insert(key, id);
         id
     }
 
@@ -376,6 +395,14 @@ impl Walk<'_> {
             self.note(index, "nesting limit");
             return;
         }
+        self.visits += 1;
+        if self.stopped || self.visits > MAX_VISITS || self.out.points.len() > MAX_POINTS {
+            if !self.stopped {
+                self.stopped = true;
+                self.note(index, "traversal limit");
+            }
+            return;
+        }
         let object = &self.graph.objects[index];
         let class = object.class_name.as_str();
         let flags = object.fields["m_GInfo"]["m_flags"].as_u64().unwrap_or(0);
@@ -385,7 +412,7 @@ impl Walk<'_> {
         match class {
             "GFilter" => {
                 for condition in self.targets(index, "m_oConditions") {
-                    let id = self.condition(condition);
+                    let id = self.condition(condition, &matrix);
                     chain.push(id);
                 }
             }
@@ -554,7 +581,8 @@ impl Walk<'_> {
 
 /// A curve's points in its own frame: a line's two ends, an arc or ellipse
 /// sampled every [`CURVE_STEP`] of its parameter (a whole turn where it is
-/// not bounded). `None` where a field is missing or the range is empty.
+/// not bounded). `None` where a field is missing, or the range is empty or
+/// needs more than [`MAX_CURVE_SAMPLES`].
 fn curve_points(class: &str, f: &Fv) -> Option<(PrimitiveKind, Vec<[f64; 3]>)> {
     let ends = f["m_endParams"].as_array()?;
     let (t0, t1) = (ends.first()?.as_f64()?, ends.get(1)?.as_f64()?);
@@ -588,7 +616,12 @@ fn curve_points(class: &str, f: &Fv) -> Option<(PrimitiveKind, Vec<[f64; 3]>)> {
             f["m_yLen"].as_f64()?,
         )
     };
-    let n = 2usize.max(((a1 - a0) / CURVE_STEP).ceil() as usize + 1);
+    let samples = ((a1 - a0) / CURVE_STEP).ceil() + 1.0;
+    // Too many samples, or a range that is not finite.
+    if !samples.is_finite() || samples > MAX_CURVE_SAMPLES as f64 {
+        return None;
+    }
+    let n = 2usize.max(samples as usize);
     let step = (a1 - a0) / (n - 1) as f64;
     let points = (0..n)
         .map(|i| {
@@ -645,6 +678,15 @@ fn multiply(a: &Transform, b: &Transform) -> Transform {
         for (j, cell) in row.iter_mut().enumerate() {
             *cell = (0..4).map(|k| a[i][k] * b[k][j]).sum();
         }
+    }
+    out
+}
+
+/// `m`'s 3x3 part applied to a direction.
+fn linear(m: &Transform, d: [f64; 3]) -> [f64; 3] {
+    let mut out = [0.0; 3];
+    for (i, value) in out.iter_mut().enumerate() {
+        *value = m[i][0] * d[0] + m[i][1] * d[1] + m[i][2] * d[2];
     }
     out
 }
