@@ -393,6 +393,10 @@ mod streamed_partition;
 mod sun_settings;
 #[path = "../support_matrix.rs"]
 mod support_matrix;
+#[path = "../symbol_graphics.rs"]
+mod symbol_graphics;
+#[path = "../symbol_graphics_hardening.rs"]
+mod symbol_graphics_hardening;
 #[path = "../tapered_walls_2025.rs"]
 mod tapered_walls_2025;
 #[path = "../texture_split_parts.rs"]
