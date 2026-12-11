@@ -563,10 +563,26 @@ pub fn lookup(revit_class: &str) -> Option<&'static Mapping> {
 /// four types of them and none on the occurrences, which is what rvt-open's
 /// 2027 rule for slabs gives ([`predefined_type_left_out`]). No model with a
 /// Revit export that Measure holds has a foundation of any kind.
+///
+/// A family instance of the category takes the same mapping: the exporter's
+/// source gives it its class from that table too, and Revit 2024's IFC4
+/// exports of Autodesk's `rst_basic` and Snowdon Towers Structural samples
+/// write every one of their piles, round foundations and pile caps as
+/// `IfcSlab` `BASESLAB`. No isolated pad footing is in them.
 pub static FOUNDATION_SLAB: Mapping = Mapping {
     revit_class: "StructuralFoundation",
     ifc_type: "IFCSLAB",
     predefined_type: Some("BASESLAB"),
+};
+
+/// A wall foundation (`ContFooting`) of the Structural Foundations category,
+/// the one kind the exporter's source sends to `FootingExporter`
+/// (`Exporter.cs`, cited and not quoted), and which the same exports write as
+/// `IfcFooting` with `STRIP_FOOTING`.
+pub static FOUNDATION_STRIP_FOOTING: Mapping = Mapping {
+    revit_class: "StructuralFoundation",
+    ifc_type: "IFCFOOTING",
+    predefined_type: Some("STRIP_FOOTING"),
 };
 
 /// The structural usage a framing instance's record stores (the field
@@ -608,8 +624,10 @@ pub static HORIZONTAL_BRACING_BRACE: Mapping = Mapping {
 /// [`lookup`] for an element whose record names its own class
 /// (`record_class`) and, for a framing instance, its structural usage:
 /// a floor of the Structural Foundations category is a slab
-/// ([`FOUNDATION_SLAB`]), where an isolated or wall footing, a family instance
-/// or a `ContFooting`, stays the category's footing; a framing instance whose
+/// ([`FOUNDATION_SLAB`]), and so is a family instance of the category; a wall
+/// foundation, a `ContFooting`, is a strip footing
+/// ([`FOUNDATION_STRIP_FOOTING`]); a record that names no class keeps the
+/// category's footing; a framing instance whose
 /// usage is [`HORIZONTAL_BRACING_USAGE`] is a member
 /// ([`HORIZONTAL_BRACING_MEMBER`]), where every other stays a beam.
 pub fn lookup_for_record(
@@ -617,8 +635,12 @@ pub fn lookup_for_record(
     record_class: Option<&str>,
     structural_usage: Option<u64>,
 ) -> Option<&'static Mapping> {
-    if revit_class == "StructuralFoundation" && record_class == Some("Floor") {
-        return Some(&FOUNDATION_SLAB);
+    if revit_class == "StructuralFoundation" {
+        match record_class {
+            Some("Floor" | "FamilyInstance") => return Some(&FOUNDATION_SLAB),
+            Some("ContFooting") => return Some(&FOUNDATION_STRIP_FOOTING),
+            _ => {}
+        }
     }
     if revit_class == "StructuralFraming" && structural_usage == Some(HORIZONTAL_BRACING_USAGE) {
         return Some(&HORIZONTAL_BRACING_MEMBER);
