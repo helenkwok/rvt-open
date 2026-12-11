@@ -353,6 +353,7 @@ pub fn build_ifc_model(inputs: &[ElementInput<'_>], options: BuilderOptions) -> 
         element_type_materials: Default::default(),
         element_type_ids: Default::default(),
         framing_members: Default::default(),
+        sketched_runs: Default::default(),
         family_name_rules: Default::default(),
         element_name_rules: Default::default(),
         type_property_sets: Default::default(),

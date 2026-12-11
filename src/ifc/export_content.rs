@@ -50,6 +50,9 @@ pub struct TypedProductionAppend {
     /// The width of each of `container_ramps` whose record holds one, feet:
     /// its flight's `Qto_RampFlightBaseQuantities.Width`.
     pub ramp_flight_widths: BTreeMap<usize, f64>,
+    /// The ElementIds of the stair runs whose native graph holds a sketched
+    /// run cell (`STAIR_RUN_SKETCHED_FIELD`).
+    pub sketched_runs: std::collections::BTreeSet<u32>,
     /// Named materials recovered from partition / typed Material rows.
     pub materials: Vec<MaterialInfo>,
     /// Production class histogram (Level / Floor / Material / …).
@@ -1164,6 +1167,13 @@ pub fn append_typed_production_elements(
         {
             out.framing_members.insert(id);
         }
+        let sketched_run = decoded
+            .fields
+            .iter()
+            .any(|(name, _)| name == crate::partition_schema_mvp::STAIR_RUN_SKETCHED_FIELD);
+        if let Some(id) = decoded.id.filter(|_| sketched_run) {
+            out.sketched_runs.insert(id);
+        }
         let family_space = space_by_export_value(&decoded);
         // an element redirected to another entity than its category's
         // takes its own predefined type there where the entity is one of those
@@ -1219,8 +1229,10 @@ pub fn append_typed_production_elements(
                 _ => None,
             })
             .or_else(|| {
-                // a flight takes the shape its treads give.
-                (effective.ifc_type == "IFCSTAIRFLIGHT")
+                // a flight takes the shape its treads give, but a sketched
+                // run's flight is named by its style, which IFC4 has no
+                // member for: it stays `NOTDEFINED` whatever its treads give.
+                (effective.ifc_type == "IFCSTAIRFLIGHT" && !sketched_run)
                     .then(|| {
                         decoded.fields.iter().find_map(|(name, value)| match value {
                             InstanceField::Integer { value, .. }

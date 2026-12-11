@@ -1730,6 +1730,44 @@ pub fn predefined_type_left_out(ifc_type: &str, revit_version: Option<u32>) -> b
             .any(|class| class.eq_ignore_ascii_case(ifc_type))
 }
 
+/// The first release whose saves have a flight type that rvt-open would write
+/// `NOTDEFINED` written `USERDEFINED` instead, with `NOTDEFINED` as its
+/// `ElementType`. Autodesk's public exporter source
+/// (`Source/Revit.IFC.Export/Utility/IFCExportInfoPair.cs`, tag
+/// `IFC_v27.3.0.12`; CLEANROOM.md source 5, cited and not quoted) turns a
+/// predefined type assigned as `NOTDEFINED` into `USERDEFINED` and keeps the
+/// value, which `IFCInstanceExporter.SetElementType` writes as `ElementType`;
+/// the tags `IFC_v24.3.40` to `IFC_v27.0.1.1` do not. It applies only where the
+/// exporter assigns `NOTDEFINED`: a type with no value set keeps none, and
+/// `GetPredefinedTypeOrDefault` writes `NOTDEFINED` without that step, so wall,
+/// railing, furniture and proxy types keep `NOTDEFINED`.
+/// `StairsExporter.ExportStairsAsContainer` assigns a flight type the shape
+/// `GetValidatedStairFlightType` names, `NOTDEFINED` for a run style it cannot
+/// name. rvt-open reads a run's style only as straight, spiral or sketched, so
+/// a winder run, which the exporter names `WINDER`, would be `NOTDEFINED` too:
+/// the step is taken only for a type all of whose flights are runs whose native
+/// graph holds a sketched run cell (`native_stairs::SKETCHED_RUN_CELL`,
+/// `IfcModel::sketched_runs`), the style the exporter leaves `NOTDEFINED`. Stair
+/// types are not taken: the `NOTDEFINED` stair types include floors and ladders
+/// written as `IfcStair`, and the exporter path that types those, and whether it
+/// hands over `NOTDEFINED`, is not read. An exporter build older than 27.3
+/// writes `NOTDEFINED` on a 2027 save, and the file does not say which exporter
+/// read it. A 2027 save can only be exported by Revit 2027 or later.
+pub const UNNAMED_FLIGHT_TYPE_USERDEFINED_FROM: u32 = 2027;
+
+/// The type entities [`UNNAMED_FLIGHT_TYPE_USERDEFINED_FROM`] applies to.
+pub const UNNAMED_TYPE_USERDEFINED_CLASSES: [&str; 1] = ["IFCSTAIRFLIGHTTYPE"];
+
+/// Whether a `type_entity` that rvt-open would write `NOTDEFINED` in a file
+/// Revit `revit_version` saved is written `USERDEFINED`, with `NOTDEFINED` as
+/// its `ElementType`.
+pub fn unnamed_type_written_userdefined(type_entity: &str, revit_version: Option<u32>) -> bool {
+    revit_version.is_some_and(|version| version >= UNNAMED_FLIGHT_TYPE_USERDEFINED_FROM)
+        && UNNAMED_TYPE_USERDEFINED_CLASSES
+            .iter()
+            .any(|class| class.eq_ignore_ascii_case(type_entity))
+}
+
 /// Look up the IFC entity type a "IFC Export As" override value names.
 ///
 /// The comparison is case-insensitive because the parameter value is

@@ -10,7 +10,9 @@ use rvt::RevitFile;
 use rvt::ifc::entities::IfcEntity;
 use rvt::ifc::export_content::{ExportContentPolicy, append_typed_production_elements};
 use rvt::ifc::{ExportQualityMode, RvtDocExporter, write_step};
-use rvt::research::partition_schema_mvp::{IFC_EXPORT_AS_FIELD, IFC_PREDEFINED_TYPE_FIELD};
+use rvt::research::partition_schema_mvp::{
+    IFC_EXPORT_AS_FIELD, IFC_PREDEFINED_TYPE_FIELD, STAIR_RUN_SHAPE_FIELD, STAIR_RUN_SKETCHED_FIELD,
+};
 use rvt::walker::{DecodedElement, InstanceField};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -173,4 +175,65 @@ fn a_ceiling_ignores_an_ifc_slab_export_value_and_its_predefined_type() {
         written("Floor", "IfcSlab", "ROOF"),
         ("IFCSLAB".to_string(), Some("ROOF".to_string()))
     );
+}
+
+/// A stair run's flight takes the shape its treads give (0 straight, 2
+/// spiral), except a sketched run's, which stays `NOTDEFINED` whatever its
+/// treads give, as its style names it.
+#[test]
+fn a_sketched_run_flight_ignores_its_tread_shape() {
+    let flight = |shape: Option<i64>, sketched: bool| {
+        let mut fields = Vec::new();
+        if let Some(value) = shape {
+            fields.push((
+                STAIR_RUN_SHAPE_FIELD.to_string(),
+                InstanceField::Integer {
+                    value,
+                    signed: true,
+                    size: 4,
+                },
+            ));
+        }
+        if sketched {
+            fields.push((
+                STAIR_RUN_SKETCHED_FIELD.to_string(),
+                InstanceField::Integer {
+                    value: 1,
+                    signed: false,
+                    size: 1,
+                },
+            ));
+        }
+        let element = DecodedElement {
+            id: Some(7),
+            class: "StairsRun".to_string(),
+            fields,
+            byte_range: 0..0,
+            provenance: Default::default(),
+        };
+        let mut entities = Vec::new();
+        let mut storeys = Vec::new();
+        append_typed_production_elements(
+            std::iter::once(element),
+            &mut entities,
+            &mut storeys,
+            ExportContentPolicy::for_quality_mode(ExportQualityMode::Scaffold),
+        );
+        entities
+            .into_iter()
+            .find_map(|entity| match entity {
+                IfcEntity::BuildingElement {
+                    ifc_type,
+                    predefined_type,
+                    ..
+                } if ifc_type == "IFCSTAIRFLIGHT" => Some(predefined_type),
+                _ => None,
+            })
+            .expect("the run is written as a flight")
+    };
+    assert_eq!(flight(Some(0), false).as_deref(), Some("STRAIGHT"));
+    assert_eq!(flight(Some(2), false).as_deref(), Some("SPIRAL"));
+    assert_eq!(flight(Some(0), true), None);
+    assert_eq!(flight(Some(2), true), None);
+    assert_eq!(flight(None, true), None);
 }
