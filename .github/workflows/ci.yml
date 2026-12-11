@@ -291,7 +291,7 @@ jobs:
       - if: steps.cache.outputs.cache-hit != 'true'
         run: tools/radiance/build-wasm.sh radiance-wasm
       - run: (cd radiance-wasm && sha256sum -c --quiet SHA256SUMS)
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "24.22.1" }
       - run: node tools/radiance/check-demo.mjs radiance-wasm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -316,7 +316,7 @@ jobs:
       # A failed prebuilt download is built from crates.io instead.
       - id: tools5
         continue-on-error: true
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with: { tool: cargo-nextest@0.9.146 }
       - if: steps.tools5.outcome == 'failure'
         shell: bash
@@ -352,7 +352,7 @@ jobs:
       # A failed prebuilt download is built from crates.io instead.
       - id: tools6
         continue-on-error: true
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with: { tool: "wasm-bindgen@${{ env.WB }},cargo-cyclonedx@0.5.9" }
       - if: steps.tools6.outcome == 'failure'
         shell: bash
@@ -386,7 +386,7 @@ jobs:
       # A failed prebuilt download is built from crates.io instead.
       - id: tools8
         continue-on-error: true
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with: { tool: "wasm-bindgen@${{ env.WB }},cargo-cyclonedx@0.5.9" }
       - if: steps.tools8.outcome == 'failure'
         shell: bash
@@ -605,7 +605,7 @@ jobs:
       - run: tools/ci/retry.sh 3 rustup toolchain install "$RUST_VERSION" --profile minimal -t wasm32-unknown-emscripten && rustup default "$RUST_VERSION"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with: { shared-key: pyodide }
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
         with: { tool: "uv@0.13.5" }
       - name: Python 3.14 environment (hash-pinned)
         run: |
@@ -619,7 +619,7 @@ jobs:
         run: tools/ci/pyodide/build-wheel.sh "$RUNNER_TEMP/wheel"
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: _samples, key: "samples-v1-${{ hashFiles('research/autodesk-sample-projects.tsv', 'research/bim4lca-models.tsv', 'research/family-test-files.tsv', 'tools/ci/fetch-public-samples.sh') }}", fail-on-cache-miss: true }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "24.22.1" }
       - name: Notebook 01's calls under Node and Pyodide, against the native numbers
         working-directory: tools/ci/pyodide
@@ -755,7 +755,7 @@ jobs:
         with: { shared-key: ci-profile, save-if: false }
       - name: Write the synthetic models' .frag files and sidecars
         run: RVT_TEXTURE_OUT="$PWD/examples/frag-textures/public" cargo test --profile ci --test integration -- material_textures::frag
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "24.22.1" }
       - name: Draw them with their sidecars
         working-directory: examples/frag-textures
@@ -874,7 +874,7 @@ jobs:
         with: { name: radiance-wasm, path: viewer/public/radiance }
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: _samples, key: "samples-v1-${{ hashFiles('research/autodesk-sample-projects.tsv', 'research/bim4lca-models.tsv', 'research/family-test-files.tsv', 'tools/ci/fetch-public-samples.sh') }}", fail-on-cache-miss: true }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "24.22.1" }
       - name: Every Daylight analysis on this shard's samples
         working-directory: viewer
@@ -952,7 +952,7 @@ jobs:
           st=0; python3 tools/ci/fetch-bim4lca.py research/bim4lca-models.tsv _bim4lca ARK_NordicLCA_Office_Terrain_Concrete_BuildingPermit.rvt ARK_NordicLCA_Housing_Concrete_BuildingPermit.rvt ARK_NordicLCA_Housing_Terrain-Concrete_BuildingPermit.rvt || st=$?
           [ $st = 2 ] && echo "::warning::BIM4LCA host unreachable; the drawings and links tests skip"
           [ $st = 0 ] || [ $st = 2 ]
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: "24.22.1" }
       - name: Shell, exports (3D PDF included) and the no-network invariant
         working-directory: viewer
