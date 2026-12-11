@@ -287,6 +287,7 @@ fn synthetic_structural_ifc_has_expected_entity_counts() {
         material_layer_usages: Default::default(),
         element_type_materials: Default::default(),
         element_type_ids: Default::default(),
+        sketched_runs: Default::default(),
         family_name_rules: Default::default(),
         element_name_rules: Default::default(),
         type_property_sets: Default::default(),
@@ -408,4 +409,101 @@ fn synthetic_structural_ifc_has_expected_entity_counts() {
     }
 
     common::write_synthetic_output("synthetic-structural.ifc", &fixture);
+}
+
+/// A Revit 2027 flight type all of whose flights are sketched runs is written
+/// `USERDEFINED` with `NOTDEFINED` as its `ElementType`; under `open`, an
+/// unused flight type of the same category stays `NOTDEFINED` with no
+/// `ElementType`; and the sketched runs survive the IFCX graph, which reads a
+/// graph without them as empty.
+#[test]
+fn sketched_run_flight_types_userdefined_and_unused_type_notdefined() {
+    use rvt::file_types::FileType;
+    use rvt::ifc::entities::{Property, PropertySet, PropertyValue};
+    use rvt::ifc::{ExportConvention, GraphOptions, IfcxGraph, write_step_graph};
+
+    let text = |name: &str, value: &str| Property {
+        name: name.into(),
+        value: PropertyValue::Text(value.into()),
+    };
+    let run_type = |id: u32, name: &str| FileType {
+        id,
+        class_name: "StairsRunType".into(),
+        family_symbol: false,
+        builtin_category: -2_000_919,
+        name: Some(name.into()),
+        family_id: None,
+        family_name: Some("Run Type".into()),
+        parameters: Default::default(),
+    };
+    let mut model = IfcModel {
+        project_name: Some("Sketched runs".into()),
+        convention: ExportConvention::Open,
+        building_storeys: vec![Storey {
+            name: "Level 1".into(),
+            elevation_feet: 0.0,
+        }],
+        file_types: vec![run_type(10, "Sketched"), run_type(11, "Unused")],
+        entities: vec![IfcEntity::BuildingElement {
+            ifc_type: "IFCSTAIRFLIGHT".into(),
+            name: "Run".into(),
+            type_guid: Some("42".into()),
+            predefined_type: None,
+            storey_index: Some(0),
+            material_index: None,
+            property_set: Some(PropertySet {
+                name: "Identity".into(),
+                properties: vec![
+                    text(rvt::ifc::export_content::FAMILY_NAME_PROPERTY, "Run Type"),
+                    text(rvt::ifc::export_content::TYPE_NAME_PROPERTY, "Sketched"),
+                ],
+            }),
+            location_feet: Some([0.0, 0.0, 0.0]),
+            rotation_radians: Some(0.0),
+            extrusion: None,
+            host_element_index: None,
+            material_layer_set_index: None,
+            material_profile_set_index: None,
+            solid_shape: None,
+            representation_map_index: None,
+        }],
+        ..Default::default()
+    };
+    model.global_ids.revit_version = Some(2027);
+    model.element_type_ids.insert(42, 10);
+    model.sketched_runs.insert(42);
+
+    let flight_type = |step: &str, name: &str| -> String {
+        step.lines()
+            .find(|l| {
+                l.contains("=IFCSTAIRFLIGHTTYPE(") && l.contains(&format!("'Run Type:{name}'"))
+            })
+            .unwrap_or_else(|| panic!("no flight type {name}"))
+            .to_string()
+    };
+    let check = |step: &str| {
+        let placed = flight_type(step, "Sketched");
+        assert!(
+            placed.ends_with(",'NOTDEFINED',.USERDEFINED.);"),
+            "placed: {placed}"
+        );
+        let unused = flight_type(step, "Unused");
+        assert!(unused.ends_with(",$,.NOTDEFINED.);"), "unused: {unused}");
+    };
+    check(&write_step(&model));
+
+    let options = GraphOptions {
+        meshes: false,
+        shared_shapes: true,
+    };
+    let graph = IfcxGraph::from_model(&model, options);
+    let back = graph.to_model();
+    assert_eq!(back.sketched_runs, model.sketched_runs);
+    check(&write_step_graph(&graph));
+
+    model.sketched_runs.clear();
+    let back = IfcxGraph::from_model(&model, options).to_model();
+    assert!(back.sketched_runs.is_empty());
+    let step = write_step(&model);
+    assert!(flight_type(&step, "Sketched").ends_with(",$,.NOTDEFINED.);"));
 }

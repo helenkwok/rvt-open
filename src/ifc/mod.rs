@@ -248,6 +248,11 @@ pub struct IfcModel {
     /// every element named `Family:Type` by an IFC type object of its type.
     #[serde(default)]
     pub element_type_ids: std::collections::BTreeMap<u32, u32>,
+    /// The ElementIds of the stair runs whose native graph holds a sketched
+    /// run cell: the type writer takes the Revit 2027 `USERDEFINED` step only
+    /// for a flight type all of whose flights are such runs.
+    #[serde(default)]
+    pub sketched_runs: std::collections::BTreeSet<u32>,
     /// The rule that inferred a type's family name, by the type's ElementId
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub family_name_rules: std::collections::BTreeMap<u32, String>,
@@ -1559,6 +1564,7 @@ impl Exporter for PlaceholderExporter {
             material_layer_usages: Default::default(),
             element_type_materials: Default::default(),
             element_type_ids: Default::default(),
+            sketched_runs: Default::default(),
             family_name_rules: Default::default(),
             element_name_rules: Default::default(),
             type_entity_sets: Default::default(),
@@ -2031,6 +2037,7 @@ fn export_rvt_doc_reporting(
         port_joins_left_out,
         container_ramps,
         ramp_flight_widths,
+        sketched_runs,
     ) = append_production_walker_elements(
         rf,
         &mut entities,
@@ -2308,6 +2315,7 @@ fn export_rvt_doc_reporting(
         port_joins_left_out,
         container_ramps,
         ramp_flight_widths,
+        sketched_runs,
     })
 }
 
@@ -5810,6 +5818,7 @@ type WalkerElementData = (
     std::collections::BTreeMap<String, usize>,
     std::collections::BTreeSet<usize>,
     std::collections::BTreeMap<usize, f64>,
+    std::collections::BTreeSet<u32>,
 );
 
 fn append_production_walker_elements(
@@ -5867,10 +5876,12 @@ fn append_production_walker_elements(
             append.port_joins_left_out,
             append.container_ramps,
             append.ramp_flight_widths,
+            append.sketched_runs,
         ));
     }
     // A tuple of more than 12 has no Default of its own.
     Ok((
+        Default::default(),
         Default::default(),
         Default::default(),
         Default::default(),
@@ -8418,6 +8429,7 @@ mod tests {
             material_layer_usages: BTreeMap::new(),
             element_type_materials: BTreeMap::new(),
             element_type_ids: BTreeMap::new(),
+            sketched_runs: Default::default(),
             family_name_rules: BTreeMap::new(),
             element_name_rules: BTreeMap::new(),
             material_constituent_sets: Vec::new(),
