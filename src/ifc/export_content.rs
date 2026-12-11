@@ -70,6 +70,9 @@ pub struct TypedProductionAppend {
     pub element_type_materials: BTreeMap<u32, Vec<String>>,
     /// Each element's type, by ElementId.
     pub element_type_ids: BTreeMap<u32, u32>,
+    /// The ElementIds of the Structural Framing elements written as
+    /// `IfcMember`.
+    pub framing_members: std::collections::BTreeSet<u32>,
     /// The rule that inferred a type's family name, by the type's ElementId
     pub family_name_rules: BTreeMap<u32, String>,
     /// The rule behind the family in an element's own name, by ElementId.
@@ -1159,6 +1162,11 @@ pub fn append_typed_production_elements(
         }
         let effective = ifc_export_override(&decoded).unwrap_or(mapping);
         let ifc_type = effective.ifc_type.to_string();
+        if let (Some(id), Some(FramingSets { member: true, .. })) =
+            (decoded.id, framing_sets(&ifc_type, &decoded.class))
+        {
+            out.framing_members.insert(id);
+        }
         let sketched_run = decoded
             .fields
             .iter()
@@ -1787,16 +1795,18 @@ pub fn append_typed_production_elements(
             extrusion.as_ref(),
             solid_shape.as_ref(),
         );
-        add_beam_length(
-            &mut reference_sets,
-            &ifc_type,
-            property_set.as_ref(),
-            &decoded,
-        );
-        add_tube_beam_quantities(&mut reference_sets, &ifc_type, solid_shape.as_ref());
-        add_beam_span(&mut reference_sets, &ifc_type);
-        add_beam_slope(&mut reference_sets, &ifc_type, &decoded);
-        add_beam_roll(&mut reference_sets, &ifc_type, &decoded);
+        if let Some(framing) = framing_sets(&ifc_type, &decoded.class) {
+            add_beam_length(
+                &mut reference_sets,
+                framing,
+                property_set.as_ref(),
+                &decoded,
+            );
+            add_tube_beam_quantities(&mut reference_sets, framing, solid_shape.as_ref());
+            add_beam_span(&mut reference_sets, framing);
+            add_beam_slope(&mut reference_sets, framing, &decoded);
+            add_beam_roll(&mut reference_sets, framing, &decoded);
+        }
         // A floor drawn along the plane of its shape-edited corners
         // keeps the extrusion of its plan profile beside its solid.
         let shaped_floor = shaped_floor_body(&ifc_type, property_set.as_ref());
@@ -3593,8 +3603,12 @@ fn record_type_common(
             })
     };
     let manufacturer = type_text("Manufacturer");
-    // An entity outside the list is here for its Manufacturer alone.
-    let common = TYPE_COMMON_ENTITIES.contains(&upper.as_str());
+    // An entity outside the list is here for its Manufacturer alone. A framing
+    // member's type takes a beam type's common set, in `Pset_MemberCommon`: Revit
+    // 2024's export of `rst_advanced` 2019 writes `LoadBearing` true there on each
+    // of the 9 `IfcMemberType` of its 22 braces.
+    let common = TYPE_COMMON_ENTITIES.contains(&upper.as_str())
+        || framing_sets(&upper, &decoded.class).is_some_and(|framing| framing.member);
     if !common && manufacturer.is_none() {
         return;
     }
@@ -4029,6 +4043,111 @@ fn add_body_quantities(
     });
 }
 
+/// The two sets a framing element's line gives values to: its common set and
+/// its base quantity set, by the class it is written as. A beam's are
+/// `Pset_BeamCommon` and `Qto_BeamBaseQuantities`. A framing element written as
+/// `IfcMember` (a horizontal bracing) takes `Pset_MemberCommon` and
+/// `Qto_MemberBaseQuantities`. Revit 2024's export of `rst_advanced` 2019 gives
+/// its 22 framing members the six common properties it gives a beam, and seven
+/// base quantities, the names it writes on its beams (all seven on 51 of 375),
+/// and Revit 2026's of `rst_basic` 2024, made with base quantities off, gives
+/// its 102 framing members the same six common properties. Only a member of the
+/// Structural Framing class is one: mullions and stringers are members of other
+/// classes. Every element written as `IfcBeam` keeps the sets it had before
+/// members were read.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FramingSets {
+    pub(crate) common: &'static str,
+    pub(crate) quantities: &'static str,
+    pub(crate) member: bool,
+}
+
+/// The [`FramingSets`] of an element of Revit class `class` written as `ifc_type`.
+pub(crate) fn framing_sets(ifc_type: &str, class: &str) -> Option<FramingSets> {
+    match ifc_type {
+        "IFCBEAM" => Some(FramingSets {
+            common: "Pset_BeamCommon",
+            quantities: "Qto_BeamBaseQuantities",
+            member: false,
+        }),
+        "IFCMEMBER" if class == "StructuralFraming" => Some(FramingSets {
+            common: "Pset_MemberCommon",
+            quantities: "Qto_MemberBaseQuantities",
+            member: true,
+        }),
+        _ => None,
+    }
+}
+
+/// Give the framing elements a later pass turns from `IfcBeam` into `IfcMember`
+/// (the `entities` at `moved`, braces by their type's layout) what the walk gives
+/// a framing member it writes as `IfcMember`: their beam
+/// common and base quantity sets become the member's, a standard set that does
+/// not apply to `IfcMember` (`Pset_ReinforcementBarPitchOfBeam`) is emptied, so it
+/// is not written, the saved-mesh pass counts them among `framing_members`, and
+/// their type's sets move to its `IfcMemberType`, its beam common set renamed.
+pub fn reconcile_late_framing_members(
+    entities: &mut [entities::IfcEntity],
+    moved: &std::collections::BTreeSet<usize>,
+    element_type_ids: &BTreeMap<u32, u32>,
+    framing_members: &mut std::collections::BTreeSet<u32>,
+    type_entity_sets: &mut BTreeMap<u32, BTreeMap<String, Vec<PropertySet>>>,
+) {
+    use super::standard_property_sets as sps;
+    const CLASS: &str = "StructuralFraming";
+    let (Some(beam), Some(member)) = (
+        framing_sets("IFCBEAM", CLASS),
+        framing_sets("IFCMEMBER", CLASS),
+    ) else {
+        return;
+    };
+    let rename = |set: &mut PropertySet| {
+        if set.name == beam.common {
+            set.name = member.common.into();
+        } else if set.name == beam.quantities {
+            set.name = member.quantities.into();
+        }
+    };
+    for &index in moved {
+        let Some(entities::IfcEntity::BuildingElement {
+            type_guid: Some(tag),
+            ..
+        }) = entities.get(index)
+        else {
+            continue;
+        };
+        let Ok(id) = tag.parse::<u32>() else {
+            continue;
+        };
+        framing_members.insert(id);
+        let Some(by_entity) = element_type_ids
+            .get(&id)
+            .and_then(|type_id| type_entity_sets.get_mut(type_id))
+        else {
+            continue;
+        };
+        if let Some(mut sets) = by_entity.get("IFCBEAMTYPE").cloned() {
+            sets.iter_mut().for_each(rename);
+            by_entity.entry("IFCMEMBERTYPE".into()).or_insert(sets);
+        }
+    }
+    for entity in entities.iter_mut() {
+        let entities::IfcEntity::ElementPropertySet { element, set } = entity else {
+            continue;
+        };
+        if !moved.contains(element) {
+            continue;
+        }
+        rename(set);
+        let standard = sps::STANDARD_PROPERTY_SETS
+            .iter()
+            .any(|standard| standard.name == set.name);
+        if standard && !sps::applies_to(&set.name, "IFCMEMBER", None) {
+            set.properties.clear();
+        }
+    }
+}
+
 /// Add a beam's `Qto_BeamBaseQuantities.Length` to `sets`: the
 /// length of its location line. Revit's export writes it as the
 /// length of the beam's `Axis` curve: on each of the BIM4LCA office's 8 beams,
@@ -4041,15 +4160,13 @@ fn add_body_quantities(
 /// drawn from: a box along the line that is longer than it
 /// ([`BEAM_BOX_BODY_SOURCE`]), or a saved mesh. A beam with no line gets none.
 /// Its areas and volumes are left out here: that box is not the beam's section.
+/// A framing member's goes in its own set ([`FramingSets`]).
 fn add_beam_length(
     sets: &mut Vec<PropertySet>,
-    ifc_type: &str,
+    framing: FramingSets,
     record: Option<&PropertySet>,
     decoded: &DecodedElement,
 ) {
-    if ifc_type != "IFCBEAM" {
-        return;
-    }
     let along_axis_length = record
         .filter(|record| {
             record.properties.iter().any(|property| {
@@ -4080,7 +4197,7 @@ fn add_beam_length(
         return;
     }
     sets.push(PropertySet {
-        name: "Qto_BeamBaseQuantities".into(),
+        name: framing.quantities.into(),
         properties: vec![Property {
             name: "Length".into(),
             value: PropertyValue::PositiveLengthFeet(length),
@@ -4096,15 +4213,13 @@ fn add_beam_length(
 /// on every beam of the BIM4LCA office and housing that has a line (291 of 291,
 /// as built and at permit). Written only where `sets` holds that `Length`, so a
 /// beam with no line gets none.
-fn add_beam_span(sets: &mut Vec<PropertySet>, ifc_type: &str) {
-    if ifc_type != "IFCBEAM" {
-        return;
-    }
-    let Some(length) = beam_extrusion_length(sets) else {
+fn add_beam_span(sets: &mut Vec<PropertySet>, framing: FramingSets) {
+    let Some(length) = beam_extrusion_length(sets, framing) else {
         return;
     };
     add_beam_common(
         sets,
+        framing,
         Property {
             name: "Span".into(),
             value: PropertyValue::PositiveLengthFeet(length),
@@ -4112,11 +4227,11 @@ fn add_beam_span(sets: &mut Vec<PropertySet>, ifc_type: &str) {
     );
 }
 
-/// The `Length` of the `Qto_BeamBaseQuantities` among `sets` ([`add_beam_length`]),
+/// The `Length` of the base quantity set among `sets` ([`add_beam_length`]),
 /// the length of the extrusion Revit's export draws the beam as.
-fn beam_extrusion_length(sets: &[PropertySet]) -> Option<f64> {
+fn beam_extrusion_length(sets: &[PropertySet], framing: FramingSets) -> Option<f64> {
     sets.iter()
-        .find(|set| set.name == "Qto_BeamBaseQuantities")
+        .find(|set| set.name == framing.quantities)
         .and_then(|set| {
             set.properties.iter().find_map(|property| {
                 match (property.name.as_str(), &property.value) {
@@ -4127,12 +4242,13 @@ fn beam_extrusion_length(sets: &[PropertySet]) -> Option<f64> {
         })
 }
 
-/// Add `property` to the `Pset_BeamCommon` among `sets`, or a new one.
-fn add_beam_common(sets: &mut Vec<PropertySet>, property: Property) {
-    match sets.iter_mut().find(|set| set.name == "Pset_BeamCommon") {
+/// Add `property` to the common set among `sets` (`Pset_BeamCommon` for a
+/// beam, [`FramingSets`]), or a new one.
+fn add_beam_common(sets: &mut Vec<PropertySet>, framing: FramingSets, property: Property) {
+    match sets.iter_mut().find(|set| set.name == framing.common) {
         Some(set) => set.properties.push(property),
         None => sets.push(PropertySet {
-            name: "Pset_BeamCommon".into(),
+            name: framing.common.into(),
             properties: vec![property],
         }),
     }
@@ -4151,8 +4267,8 @@ fn add_beam_common(sets: &mut Vec<PropertySet>, property: Property) {
 /// that angle on each of the 291 beams with a line in the BIM4LCA office and
 /// housing, 36 of them sloped (3.586 degrees on a housing's 9), and 0 on each
 /// of the 255 level ones; before it only a level beam got it, 0.
-fn add_beam_slope(sets: &mut Vec<PropertySet>, ifc_type: &str, decoded: &DecodedElement) {
-    if ifc_type != "IFCBEAM" || beam_extrusion_length(sets).is_none() {
+fn add_beam_slope(sets: &mut Vec<PropertySet>, framing: FramingSets, decoded: &DecodedElement) {
+    if beam_extrusion_length(sets, framing).is_none() {
         return;
     }
     let Some((start, end)) = crate::partition_schema_mvp::beam_line_from_fields(&decoded.fields)
@@ -4172,6 +4288,7 @@ fn add_beam_slope(sets: &mut Vec<PropertySet>, ifc_type: &str, decoded: &Decoded
     };
     add_beam_common(
         sets,
+        framing,
         Property {
             name: "Slope".into(),
             value: PropertyValue::AngleRadians(slope),
@@ -4189,8 +4306,8 @@ fn add_beam_slope(sets: &mut Vec<PropertySet>, ifc_type: &str, decoded: &Decoded
 /// beams written with the length of [`add_beam_length`]. A
 /// rotated beam gets none: no measured beam is rotated, so its roll is not
 /// measured.
-fn add_beam_roll(sets: &mut Vec<PropertySet>, ifc_type: &str, decoded: &DecodedElement) {
-    if ifc_type != "IFCBEAM" || beam_extrusion_length(sets).is_none() {
+fn add_beam_roll(sets: &mut Vec<PropertySet>, framing: FramingSets, decoded: &DecodedElement) {
+    if beam_extrusion_length(sets, framing).is_none() {
         return;
     }
     let unrotated = decoded.fields.iter().any(|(name, value)| {
@@ -4202,6 +4319,7 @@ fn add_beam_roll(sets: &mut Vec<PropertySet>, ifc_type: &str, decoded: &DecodedE
     }
     add_beam_common(
         sets,
+        framing,
         Property {
             name: "Roll".into(),
             value: PropertyValue::AngleRadians(0.0),
@@ -6873,12 +6991,9 @@ fn beam_tube_solid(
 /// ([`add_beam_length`]) with no `CrossSectionArea` yet.
 fn add_tube_beam_quantities(
     sets: &mut [PropertySet],
-    ifc_type: &str,
+    framing: FramingSets,
     solid_shape: Option<&entities::SolidShape>,
 ) {
-    if ifc_type != "IFCBEAM" {
-        return;
-    }
     let Some(entities::SolidShape::PlacedExtrusion {
         profile: entities::ProfileDef::IndexedPolyCurveWithVoids { outer, voids },
         depth_feet,
@@ -6887,10 +7002,7 @@ fn add_tube_beam_quantities(
     else {
         return;
     };
-    let Some(set) = sets
-        .iter_mut()
-        .find(|set| set.name == "Qto_BeamBaseQuantities")
-    else {
+    let Some(set) = sets.iter_mut().find(|set| set.name == framing.quantities) else {
         return;
     };
     if set

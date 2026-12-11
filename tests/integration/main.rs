@@ -227,6 +227,8 @@ mod iter_elements_typed;
 mod json_schema_contracts;
 #[path = "../large_partition_file.rs"]
 mod large_partition_file;
+#[path = "../late_framing_members.rs"]
+mod late_framing_members;
 #[path = "../level_names.rs"]
 mod level_names;
 #[path = "../level_parameters.rs"]
