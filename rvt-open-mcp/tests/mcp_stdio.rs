@@ -1537,17 +1537,38 @@ fn closing_stdin_at_once_is_a_clean_exit() {
     server.finish();
 }
 
-/// A first message that is not a request is a real failure to start and keeps
-/// its failing status: only a closed connection is treated as leaving.
+/// A notification before the first request is ignored, so a client that sends
+/// one and then closes stdin is leaving, like one that closes at once.
 #[test]
-fn a_notification_as_the_first_message_is_a_failed_start() {
+fn a_notification_then_closed_stdin_is_a_clean_exit() {
     let mut server = Raw::start(&[]);
     server.send(&json!({
         "jsonrpc": "2.0", "method": "notifications/initialized"
     }));
+    server.finish();
+}
+
+/// A notification before the first request neither ends the connection nor
+/// stops the `initialize` that follows it from starting a session.
+#[test]
+fn initialize_after_an_early_notification_starts_a_session() {
+    let mut server = Raw::start(&[]);
+    server.send(&json!({
+        "jsonrpc": "2.0", "method": "notifications/initialized"
+    }));
+    server.send(&json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {
+            "protocolVersion": "2025-11-25",
+            "capabilities": {},
+            "clientInfo": { "name": "rvt-open-mcp-e2e", "version": "0" }
+        }
+    }));
     drop(server.stdin.take());
-    let status = server.wait();
-    assert!(!status.success(), "exit status {status}");
+    let reply = server.recv();
+    assert_eq!(reply["id"], 1, "{reply}");
+    assert!(reply["result"]["protocolVersion"].is_string(), "{reply}");
+    server.finish();
 }
 
 #[test]
