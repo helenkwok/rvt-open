@@ -502,6 +502,10 @@ pub fn refine_with_control(
             crate::ifc::recount_exported(diagnostics, model);
         }
     }
+    // walls under a roof only the saved graphics drew are cut along it.
+    if saved_mesh_scope(rf, opts).is_some() {
+        cut_walls_under_meshed_roofs(rf, model, notes);
+    }
     // walls, floors and roofs a door, window or opening cuts are
     // drawn in the mesh formats with their openings cut, as Revit saved them.
     if saved_mesh_scope(rf, opts).is_some() {
@@ -667,6 +671,81 @@ pub fn refine_with_control(
 /// Each element's `Revit` set and Revit's own property sets.
 /// Like the saved graphics, the parameters only add to the export: when
 /// they cannot be read, it goes ahead without them, and says so.
+/// On a release whose walls under a sloped roof are cut along it
+/// (`SLOPED_ROOF_WALL_TOP_REVIT_VERSIONS`), each wall still drawn as its
+/// plain extrusion whose top join names one roof and nothing else, where that
+/// roof is drawn from the mesh Revit saved for it (its slopes not read), is
+/// cut along the roof's underside. Run once the saved graphics have drawn
+/// the roofs.
+fn cut_walls_under_meshed_roofs(rf: &mut RevitFile, model: &mut IfcModel, notes: &mut Vec<String>) {
+    use crate::ifc::entities::{IfcEntity, SolidShape};
+    let Ok(info) = rf.basic_file_info() else {
+        return;
+    };
+    if !crate::partition_schema_mvp::SLOPED_ROOF_WALL_TOP_REVIT_VERSIONS.contains(&info.version) {
+        return;
+    }
+    let meshed: std::collections::BTreeSet<u32> = model
+        .entities
+        .iter()
+        .filter_map(|entity| match entity {
+            IfcEntity::BuildingElement {
+                ifc_type,
+                type_guid: Some(tag),
+                solid_shape: Some(SolidShape::TriangulatedFaceSet { .. }),
+                ..
+            } if ifc_type == "IFCROOF" => tag.parse().ok(),
+            _ => None,
+        })
+        .collect();
+    if meshed.is_empty() {
+        return;
+    }
+    let walls: BTreeMap<u64, usize> = model
+        .entities
+        .iter()
+        .enumerate()
+        .filter_map(|(index, entity)| match entity {
+            IfcEntity::BuildingElement {
+                ifc_type,
+                type_guid: Some(tag),
+                extrusion: Some(_),
+                solid_shape: None,
+                ..
+            } if ifc_type == "IFCWALL" => Some((tag.parse().ok()?, index)),
+            _ => None,
+        })
+        .collect();
+    let ids: std::collections::BTreeSet<u64> = walls.keys().copied().collect();
+    let Ok(records) = crate::native_walls::native_walls_and_top_joins(rf, &ids) else {
+        return;
+    };
+    let pending: Vec<(usize, u32)> = records
+        .top_cutters
+        .iter()
+        .filter_map(|(id, named)| {
+            let pairs = records.pair_only.get(id);
+            let joined: Vec<u64> = named
+                .iter()
+                .filter(|cutter| !pairs.is_some_and(|pairs| pairs.contains(cutter)))
+                .copied()
+                .collect();
+            let &[roof] = joined.as_slice() else {
+                return None;
+            };
+            let roof = u32::try_from(roof).ok()?;
+            meshed.contains(&roof).then_some((*walls.get(id)?, roof))
+        })
+        .collect();
+    let cut =
+        crate::ifc::export_content::cut_wall_tops_under_meshed_roofs(&mut model.entities, &pending);
+    if cut > 0 {
+        notes.push(format!(
+            "{cut} walls under a roof drawn from its saved graphics cut along the roof's underside"
+        ));
+    }
+}
+
 fn revit_properties(rf: &mut RevitFile, model: &mut IfcModel, notes: &mut Vec<String>) {
     crate::control::stage("Revit properties");
     let identity = crate::ifc::revit_identity::attach(rf, model);
@@ -835,6 +914,7 @@ pub fn gltf_model(
         {
             notes.push(format!("saved graphics not read, bodies unchanged: {e}"));
         }
+        cut_walls_under_meshed_roofs(rf, &mut model, &mut notes);
         match crate::ifc::saved_meshes::attach_display_bodies(rf, &mut model, control) {
             Ok(r) => notes.push(format!(
                 "openings {}",

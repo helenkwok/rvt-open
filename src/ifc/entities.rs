@@ -328,6 +328,9 @@ pub enum IfcEntity {
         thickness_feet: f64,
         recess: bool,
         quantities: bool,
+        /// Where the opening's box came from when it is not its cutter's own
+        /// written whole: `OpeningSource` in its `RvtElementRecordGeometry` set.
+        source: Option<String>,
     },
     /// A pocket of the edited elevation profile of the wall at `host` against
     /// the profile's convex hull: the opening Revit's export writes for it,

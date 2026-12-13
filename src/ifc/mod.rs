@@ -1253,8 +1253,8 @@ pub struct ExportedModelDiagnostics {
     /// The steps of the walls' native records that name a rectangular wall
     /// opening, a fire hose cabinet, a door in a second wall or a curtain
     /// wall and write no opening for it, by why:
-    /// `curtain_wall_within_half_foot_of_wall_end`,
-    /// `curtain_wall_box_beside_another_wall`,
+    /// `curtain_wall_record_copies_disagree`,
+    /// `door_second_wall_spans_other_heights_than_door_wall`,
     /// `door_second_wall_parallel_to_door_wall` and the others of
     /// `docs/export-diagnostics.md`. Empty when every step is written or the
     /// export has no geometry.
