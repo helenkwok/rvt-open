@@ -81,6 +81,12 @@ pub(super) const CURTAIN_CLIPPED_AT_WALL_END: &str =
 /// the wall (an opening voids only the wall that holds it).
 pub(super) const CURTAIN_CLIPPED_BESIDE_WALL: &str =
     "curtain_wall_opening_clipped_to_wall_body_beside_another_wall";
+/// `OpeningSource`: the curtain wall's box rises above its wall's top or
+/// falls below its base (a curtain wall over several storeys, embedded in a
+/// wall of one), where Revit's export stops the opening at the wall's top and
+/// base; it is clipped to the wall's height.
+pub(super) const CURTAIN_CLIPPED_TO_WALL_HEIGHT: &str =
+    "curtain_wall_opening_clipped_to_wall_height";
 /// `OpeningSource`: the copies of the curtain wall's record give different
 /// boxes, and the box is the current partition's copy
 /// (`native_wall_cuts::current_frame_boxes`).
@@ -425,6 +431,15 @@ fn curtain_cut(
         )
     } else {
         (along, None)
+    };
+    let tall = up[0] < -HEIGHT_TOLERANCE_FEET || up[1] > host.height + HEIGHT_TOLERANCE_FEET;
+    let (up, source) = if tall {
+        (
+            [up[0].max(0.0), up[1].min(host.height)],
+            source.or(Some(CURTAIN_CLIPPED_TO_WALL_HEIGHT)),
+        )
+    } else {
+        (up, source)
     };
     Ok(Cut {
         source,
