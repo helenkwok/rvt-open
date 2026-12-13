@@ -9,7 +9,7 @@
 //! - the element is a slab, roof or footing drawn as a plain extrusion (or
 //!   several pieces at one height), so that its underside is level across
 //!   the wall. A roof drawn from its slopes is a solid and is left out here;
-//!   on Revit 2025 to 2027 the walls under one are cut along it instead (below). A roof drawn as
+//!   on Revit 2024 to 2027 the walls under one are cut along it instead (below). A roof drawn as
 //!   a plain extrusion counts only where its record box is exactly its
 //!   type's layers and its plan outline is read: a roof by extrusion that the
 //!   release's readers do not read is its record box, deeper than its layers,
@@ -71,7 +71,7 @@
 //!
 //! A wall that no level underside cuts, whose top join names one roof and
 //! nothing else, and whose roof is drawn from its slopes as one solid of faces,
-//! is cut along that roof's underside on Revit 2025 to 2027
+//! is cut along that roof's underside on Revit 2024 to 2027
 //! (`SLOPED_ROOF_WALL_TOP_REVIT_VERSIONS`): each convex piece of its plan, cut
 //! by the plan of each face of the roof that looks down, rises to that face's
 //! plane, one item each, with `BodyHeightSource` `wall_top_cut_along_sloped_roof`.
