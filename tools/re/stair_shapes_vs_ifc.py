@@ -83,6 +83,7 @@ def main():
         mine = "?" if ours is None else ours.get(stair.Tag, "none")
         if not read:
             unread[(theirs, mine)] += 1
+            rows.append((stair.Tag, theirs, mine, "unread" if flights else "no flights", len(slabs)))
             continue
         shape = "+".join(sorted(read)) + ("" if len(read) == len(flights) else f"+{len(flights) - len(read)} unread")
         key = (theirs, mine, shape, len(slabs))

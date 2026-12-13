@@ -14,7 +14,8 @@
 //! sketched-path <run id> <i> GLine from <x,y,z> to <x,y,z>   (feet)
 //! sketched-path <run id> <i> <class>                          (any other curve)
 //! sketched-path <run id> <i> unresolved
-//! runs <n>
+//! refused-run <id> <diagnostic>                              (graph not decoded)
+//! runs <n> decoded <n> refused <n>
 //! ```
 //!
 //! A run's cell class is its style (`StairsStraightRunCell`,
@@ -47,16 +48,21 @@ fn main() -> anyhow::Result<()> {
         selected_classes: ["StairsRun".to_string()].into(),
         ..Options::default()
     };
-    let mut count = 0usize;
+    let (mut count, mut refused) = (0usize, 0usize);
     extract_graphs(&mut rf, &options, |record| {
         if record.class_name.as_deref() != Some("StairsRun") {
             return Ok(());
         }
-        let Some(graph) = record.graph.as_ref() else {
-            return Ok(());
-        };
         count += 1;
         let id = record.identity.element_id;
+        let Some(graph) = record.graph.as_ref() else {
+            refused += 1;
+            println!(
+                "refused-run {id} {}",
+                record.diagnostic.as_deref().unwrap_or("no graph")
+            );
+            return Ok(());
+        };
         let stair = graph
             .objects
             .first()
@@ -123,6 +129,6 @@ fn main() -> anyhow::Result<()> {
         }
         Ok(())
     })?;
-    println!("runs {count}");
+    println!("runs {count} decoded {} refused {refused}", count - refused);
     Ok(())
 }

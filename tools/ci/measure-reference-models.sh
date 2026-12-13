@@ -100,6 +100,8 @@ mkdir -p "$OUT"
 # A run's own list of the named scorers that failed (see `score`), never an earlier run's.
 FAILURES="$OUT/scorer-failures.txt"
 rm -f "$FAILURES"
+# Likewise the families this run could not fetch (filled below from FAMILY_DIR).
+rm -f "$OUT/not-fetched.txt"
 
 # model name | .rvt | Revit's export ("-" when there is none)
 MODELS_LIST="

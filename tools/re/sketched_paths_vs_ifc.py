@@ -46,6 +46,8 @@ def covered(point, tris):
 
     n = 0
     for a, b, c in tris:
+        if abs(side(c, a, b)) < 1e-12:  # zero-area projection (a vertical face)
+            continue
         d1, d2, d3 = side(point, a, b), side(point, b, c), side(point, c, a)
         if not ((d1 < 0 or d2 < 0 or d3 < 0) and (d1 > 0 or d2 > 0 or d3 > 0)):
             n += 1
@@ -58,12 +60,24 @@ def main():
         sys.exit(__doc__)
     runs_path, revit = args
     paths = collections.defaultdict(list)
+    declared = {}
+    incomplete = set()
     for line in open(runs_path, encoding="utf-8", errors="replace"):
+        r = re.match(r"run (\d+) stair \S+ cells \S+ segments (\d+)", line)
+        if r:
+            declared[r.group(1)] = int(r.group(2))
+            continue
         m = re.match(r"sketched-path (\d+) (\d+) GLine from (\S+) to (\S+)", line)
         if m:
             a = [float(x) for x in m.group(3).split(",")]
             b = [float(x) for x in m.group(4).split(",")]
             paths[m.group(1)].append((a, b))
+        elif line.startswith("sketched-path "):
+            incomplete.add(line.split()[1])
+    for run in sorted(set(paths) | incomplete):
+        if run in incomplete or len(paths.get(run, [])) != declared.get(run, len(paths.get(run, []))):
+            print(f"sketched path {run}: incomplete (a segment has no GLine end points); not measured")
+            paths.pop(run, None)
     if not paths:
         print("sketched paths: none in the stair_runs output")
         return
