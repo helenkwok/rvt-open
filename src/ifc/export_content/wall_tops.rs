@@ -1082,6 +1082,55 @@ pub(super) fn cut_wall_tops(
     }
 }
 
+/// Cut each wall of `pending` (its entity index and the roof its top join
+/// names alone) along that roof's underside, where the roof is drawn from
+/// the mesh Revit saved for it because its slopes are not read: the
+/// saved-graphics pass draws it after [`cut_wall_tops`] ran, so the wall was
+/// left standing at its own top through the roof. The cut is the one a roof
+/// drawn from its slopes gives ([`sloped_top_solid`]: each convex piece of
+/// the wall's plan rises to the plane of the roof face above it, and a wall
+/// the faces looking down do not cover once, or that the underside crosses
+/// above its top or below its base, keeps its body), with the same
+/// `BodyHeightSource` and `TopCoverElementId`. Measured on the BIM4LCA housing
+/// models at building permit, whose shed roofs are drawn from their saved
+/// graphics: Revit 2024's own exports cut the walls under them so. Returns how
+/// many walls it cut.
+pub(super) fn cut_wall_tops_under_meshed_roofs(
+    entities: &mut [IfcEntity],
+    pending: &[(usize, u32)],
+) -> usize {
+    let cuts: Vec<(usize, u32, SolidShape)> = pending
+        .iter()
+        .filter_map(|&(index, id)| Some((index, id, sloped_top_solid(entities, index, id)?)))
+        .collect();
+    let count = cuts.len();
+    for (index, id, shape) in cuts {
+        let Some(IfcEntity::BuildingElement {
+            solid_shape,
+            property_set,
+            ..
+        }) = entities.get_mut(index)
+        else {
+            continue;
+        };
+        *solid_shape = Some(shape);
+        if let Some(set) = property_set
+            .as_mut()
+            .filter(|set| set.name == ELEMENT_RECORD_PROPERTY_SET)
+        {
+            set.properties.push(Property {
+                name: "BodyHeightSource".into(),
+                value: PropertyValue::Text(WALL_TOP_SLOPED_BODY_HEIGHT_SOURCE.into()),
+            });
+            set.properties.push(Property {
+                name: "TopCoverElementId".into(),
+                value: PropertyValue::Integer(i64::from(id)),
+            });
+        }
+    }
+    count
+}
+
 /// The ElementIds `wall`'s top join names, without those only a cut pair names.
 fn top_join_names(wall: &Pending) -> Vec<u32> {
     wall.named
@@ -1122,15 +1171,25 @@ fn sloped_top_solid(entities: &[IfcEntity], index: usize, id: u32) -> Option<Sol
         ifc_type,
         location_feet: Some(roof_location),
         rotation_radians: roof_rotation,
-        solid_shape:
-            Some(SolidShape::FacetedBrep {
-                vertices_feet,
-                triangles,
-            }),
+        solid_shape: Some(shape),
         ..
     } = roof
     else {
         return None;
+    };
+    // a roof drawn from its slopes, or one the saved graphics drew whose
+    // slopes are not read (`cut_wall_tops_under_meshed_roofs`).
+    let (vertices_feet, triangles) = match shape {
+        SolidShape::FacetedBrep {
+            vertices_feet,
+            triangles,
+        }
+        | SolidShape::TriangulatedFaceSet {
+            vertices_feet,
+            triangles,
+            ..
+        } => (vertices_feet, triangles),
+        _ => return None,
     };
     if ifc_type.as_str() != "IFCROOF" {
         return None;

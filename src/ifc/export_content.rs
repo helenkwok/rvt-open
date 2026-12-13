@@ -686,6 +686,17 @@ fn area_property_set(decoded: &DecodedElement, drawn: Option<&AreaDrawn>) -> Pro
 /// Make the cut of each wall's edited elevation profile in the
 /// wall's body, and leave the wall the openings Revit's export writes for it.
 /// Run after every pass that reads the wall's body or its openings.
+/// Cut each wall of `pending` (its entity index and the one roof its top
+/// join names) along the underside of a roof the saved graphics drew, as a
+/// wall under a roof drawn from its slopes is cut (`wall_tops`). Returns how
+/// many walls it cut.
+pub(crate) fn cut_wall_tops_under_meshed_roofs(
+    entities: &mut [entities::IfcEntity],
+    pending: &[(usize, u32)],
+) -> usize {
+    wall_tops::cut_wall_tops_under_meshed_roofs(entities, pending)
+}
+
 pub fn cut_wall_profiles(entities: &mut [entities::IfcEntity]) {
     wall_profile::cut_profiles_from_bodies(entities);
 }
