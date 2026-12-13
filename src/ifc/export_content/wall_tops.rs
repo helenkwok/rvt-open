@@ -1248,10 +1248,20 @@ fn sloped_top_solid(entities: &[IfcEntity], index: usize, id: u32) -> Option<Sol
     let mut items = Vec::new();
     let mut held = 0.0;
     for convex in convex_pieces(&model)? {
+        // the parts of this piece already cut: an underside must cover the
+        // plan once, so two faces looking down over the same part (sheets of
+        // a saved mesh at two heights) leave the wall as it is.
+        let mut parts: Vec<Ring> = Vec::new();
         for (triangle, plane) in &undersides {
             let part = clip_convex(&convex, triangle);
             if part.len() < 3 || area(&part) <= PIECE_ROUNDING_SQUARE_FEET {
                 continue;
+            }
+            if parts
+                .iter()
+                .any(|seen| area(&clip_convex(&part, seen)).abs() > COVER_TOLERANCE_SQUARE_FEET)
+            {
+                return None;
             }
             let rises = part.iter().all(|&point| {
                 let at = height(plane, point);
@@ -1261,6 +1271,7 @@ fn sloped_top_solid(entities: &[IfcEntity], index: usize, id: u32) -> Option<Sol
                 return None;
             }
             held += area(&part);
+            parts.push(part.clone());
             let local: Ring = part
                 .iter()
                 .map(|&point| to_local(&placement, point))
@@ -1561,7 +1572,11 @@ fn decide_base_of(
         else {
             continue;
         };
-        if pair_only && cutter.underside > wall.base + UNDERSIDE_TOLERANCE_FEET {
+        // a Join Geometry plate counts only where it is level and reaches
+        // down to the base: a shape-edited floor's underside over the wall is
+        // not its box's base, which is all that is read here.
+        if pair_only && (plane.is_some() || cutter.underside > wall.base + UNDERSIDE_TOLERANCE_FEET)
+        {
             continue;
         }
         built = true;
