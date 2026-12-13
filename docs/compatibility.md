@@ -148,7 +148,7 @@ Column definitions:
 | Column | IfcColumn (COLUMN) | yes | no helper | yes | no helper | n/a |
 | StructuralColumn | IfcColumn (COLUMN) | yes | no helper | yes | no helper | n/a |
 | StructuralFraming | IfcBeam (BEAM) | yes | no helper | yes | no helper | n/a |
-| StructuralFoundation | IfcFooting; a floor of the category is `IfcSlab` (`BASESLAB`) | yes | no helper | yes | no helper | n/a |
+| StructuralFoundation | IfcFooting; a floor of the category is `IfcSlab` (`BASESLAB`), and on saves of 2024 to 2027 so is a family instance of it, and a wall foundation is `IfcFooting` `STRIP_FOOTING` | yes | no helper | yes | no helper | n/a |
 | Rebar | IfcReinforcingBar | yes | no helper | yes | no helper | n/a |
 | Room | IfcSpace (SPACE) | yes | no helper | n/a | no helper | n/a |
 | Area | IfcSpace | yes | no helper | n/a | no helper | n/a |
