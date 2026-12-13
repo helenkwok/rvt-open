@@ -4676,6 +4676,7 @@ impl StepWriter<'_> {
                 thickness_feet,
                 recess,
                 quantities: with_quantities,
+                source,
             } = entity
             else {
                 continue;
@@ -4769,6 +4770,26 @@ impl StepWriter<'_> {
                     if *recess { ".RECESS." } else { ".OPENING." },
                 ),
             );
+            if let Some(source) = source {
+                let set = PropertySet {
+                    name: super::export_content::ELEMENT_RECORD_PROPERTY_SET.into(),
+                    properties: vec![super::entities::Property {
+                        name: super::wall_cut_openings::OPENING_SOURCE_PROPERTY.into(),
+                        value: super::entities::PropertyValue::Text(source.clone()),
+                    }],
+                };
+                self.emit_property_set(
+                    owner_hist,
+                    opening_id,
+                    &set,
+                    &gid(&["property-set", opening_gid.as_str(), set.name.as_str()]),
+                    &gid(&[
+                        "defines-by-properties",
+                        opening_gid.as_str(),
+                        set.name.as_str(),
+                    ]),
+                );
+            }
             for set_name in [
                 "Pset_OpeningElementCommon",
                 "Pset_EnvironmentalImpactIndicators",

@@ -409,7 +409,52 @@ fn wall_location_lines(
 /// be framed in several partitions. An id with no decodable record is left
 /// out.
 pub fn frame_boxes(rf: &mut RevitFile, ids: &BTreeSet<u64>) -> BTreeMap<u64, Vec<[f64; 6]>> {
-    let mut out: BTreeMap<u64, Vec<[f64; 6]>> = BTreeMap::new();
+    frame_box_copies(rf, ids)
+        .into_iter()
+        .map(|(id, copies)| (id, copies.into_iter().map(|(_, b)| b).collect()))
+        .collect()
+}
+
+/// The copies of [`frame_boxes`] held in each id's current partition
+/// (`native_document::current_partitions`: the partition its stored revision
+/// routes to where that holds a copy, else the latest that does), for reading
+/// an element whose copies disagree as other records are read. An id whose
+/// current partition is not told, or holds no decoded copy, is left out.
+pub fn current_frame_boxes(
+    rf: &mut RevitFile,
+    ids: &BTreeSet<u64>,
+) -> BTreeMap<u64, Vec<[f64; 6]>> {
+    let copies = frame_box_copies(rf, ids);
+    let holders: BTreeMap<u32, BTreeSet<u32>> = copies
+        .iter()
+        .filter_map(|(id, held)| {
+            let partitions: BTreeSet<u32> = held.iter().filter_map(|(p, _)| *p).collect();
+            Some((u32::try_from(*id).ok()?, partitions))
+        })
+        .collect();
+    let current = native_document::current_partitions(rf, &holders);
+    copies
+        .into_iter()
+        .filter_map(|(id, held)| {
+            let partition = *current.get(&u32::try_from(id).ok()?)?;
+            let boxes: Vec<[f64; 6]> = held
+                .into_iter()
+                .filter(|(p, _)| *p == Some(partition))
+                .map(|(_, b)| b)
+                .collect();
+            (!boxes.is_empty()).then_some((id, boxes))
+        })
+        .collect()
+}
+
+/// The copies of one element's record box, each with the number of the
+/// partition that holds it (`None` where the stream's name gives none).
+type PartitionCopies = Vec<(Option<u32>, [f64; 6])>;
+
+/// Every decoded copy of each id's record box with the number of the partition
+/// that holds it, in partition order.
+fn frame_box_copies(rf: &mut RevitFile, ids: &BTreeSet<u64>) -> BTreeMap<u64, PartitionCopies> {
+    let mut out: BTreeMap<u64, PartitionCopies> = BTreeMap::new();
     if ids.is_empty() {
         return out;
     }
@@ -429,9 +474,12 @@ pub fn frame_boxes(rf: &mut RevitFile, ids: &BTreeSet<u64>) -> BTreeMap<u64, Vec
             if let Some(frame) =
                 per::decode_frame_as(&stream, buf, span.start, span.element_id as u32, &marker)
             {
+                let partition = stream
+                    .strip_prefix("Partitions/")
+                    .and_then(|n| n.parse::<u32>().ok());
                 out.entry(span.element_id)
                     .or_default()
-                    .push(frame.bbox_feet);
+                    .push((partition, frame.bbox_feet));
             }
         }
     }

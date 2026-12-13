@@ -248,6 +248,11 @@ pub struct IfcModel {
     /// every element named `Family:Type` by an IFC type object of its type.
     #[serde(default)]
     pub element_type_ids: std::collections::BTreeMap<u32, u32>,
+    /// The ElementIds of the framing elements written as `IfcMember`: the
+    /// saved-mesh pass gives them a beam's quantities, in the member's set,
+    /// where it would give a mullion its own.
+    #[serde(default)]
+    pub framing_members: std::collections::BTreeSet<u32>,
     /// The ElementIds of the stair runs whose native graph holds a sketched
     /// run cell: the type writer takes the Revit 2027 `USERDEFINED` step only
     /// for a flight type all of whose flights are such runs.
@@ -1254,8 +1259,8 @@ pub struct ExportedModelDiagnostics {
     /// The steps of the walls' native records that name a rectangular wall
     /// opening, a fire hose cabinet, a door in a second wall or a curtain
     /// wall and write no opening for it, by why:
-    /// `curtain_wall_within_half_foot_of_wall_end`,
-    /// `curtain_wall_box_beside_another_wall`,
+    /// `curtain_wall_record_copies_disagree`,
+    /// `door_second_wall_spans_other_heights_than_door_wall`,
     /// `door_second_wall_parallel_to_door_wall` and the others of
     /// `docs/export-diagnostics.md`. Empty when every step is written or the
     /// export has no geometry.
@@ -1570,6 +1575,7 @@ impl Exporter for PlaceholderExporter {
             material_layer_usages: Default::default(),
             element_type_materials: Default::default(),
             element_type_ids: Default::default(),
+            framing_members: Default::default(),
             sketched_runs: Default::default(),
             stairs_without_flights: Default::default(),
             family_name_rules: Default::default(),
@@ -2039,11 +2045,12 @@ fn export_rvt_doc_reporting(
         element_flips,
         _,
         body_pieces,
-        type_entity_sets,
+        mut type_entity_sets,
         record_handoffs,
         port_joins_left_out,
         container_ramps,
         ramp_flight_widths,
+        mut framing_members,
         sketched_runs,
         stairs_without_flights,
     ) = append_production_walker_elements(
@@ -2170,7 +2177,15 @@ fn export_rvt_doc_reporting(
     // no-geometry modes (where no record bbox was attached in the
     // first place) find nothing to bind and change nothing.
     // which treats every framing element as a beam.
-    apply_framing_classes(rf, file_release(&bfi), &mut entities, convention);
+    let late_members = apply_framing_classes(rf, file_release(&bfi), &mut entities, convention);
+    // what the walk gave those as beams, they take as members.
+    export_content::reconcile_late_framing_members(
+        &mut entities,
+        &late_members,
+        &element_type_ids,
+        &mut framing_members,
+        &mut type_entity_sets,
+    );
     // "IFC Predefined Type" is unset.
     // rooms', areas' and zones' stored facts, through the schema.
     crate::control::stage("rooms, spaces");
@@ -2296,6 +2311,7 @@ fn export_rvt_doc_reporting(
         material_layer_usages,
         element_type_materials,
         element_type_ids,
+        framing_members,
         family_name_rules,
         element_name_rules,
         type_entity_sets,
@@ -4704,12 +4720,14 @@ fn apply_space_predefined_types(
     }
 }
 
+/// Returns the indices of the elements it turns from `IfcBeam` into `IfcMember`.
 fn apply_framing_classes(
     rf: &mut crate::RevitFile,
     revit_version: u32,
     entities: &mut [entities::IfcEntity],
     convention: ExportConvention,
-) {
+) -> std::collections::BTreeSet<usize> {
+    let mut members = std::collections::BTreeSet::new();
     let wanted: std::collections::BTreeSet<u32> = entities
         .iter()
         .filter_map(|entity| match entity {
@@ -4723,7 +4741,7 @@ fn apply_framing_classes(
         .collect();
     let layouts = crate::partition_framing_types::scan_framing_layouts(rf, revit_version, &wanted)
         .unwrap_or_default();
-    for entity in entities.iter_mut() {
+    for (index, entity) in entities.iter_mut().enumerate() {
         let entities::IfcEntity::BuildingElement {
             ifc_type,
             type_guid,
@@ -4750,9 +4768,13 @@ fn apply_framing_classes(
             continue;
         }
         let (class, predefined) = convention.framing_class(*layout);
+        if class == "IFCMEMBER" {
+            members.insert(index);
+        }
         *ifc_type = class.to_string();
         *predefined_type = Some(predefined.to_string());
     }
+    members
 }
 
 /// Contain each element in the storey of the Revit
@@ -5829,6 +5851,7 @@ type WalkerElementData = (
     std::collections::BTreeMap<usize, f64>,
     std::collections::BTreeSet<u32>,
     std::collections::BTreeSet<u32>,
+    std::collections::BTreeSet<u32>,
 );
 
 fn append_production_walker_elements(
@@ -5886,12 +5909,14 @@ fn append_production_walker_elements(
             append.port_joins_left_out,
             append.container_ramps,
             append.ramp_flight_widths,
+            append.framing_members,
             append.sketched_runs,
             append.stairs_without_flights,
         ));
     }
     // A tuple of more than 12 has no Default of its own.
     Ok((
+        Default::default(),
         Default::default(),
         Default::default(),
         Default::default(),
@@ -8441,6 +8466,7 @@ mod tests {
             material_layer_usages: BTreeMap::new(),
             element_type_materials: BTreeMap::new(),
             element_type_ids: BTreeMap::new(),
+            framing_members: Default::default(),
             sketched_runs: Default::default(),
             stairs_without_flights: Default::default(),
             family_name_rules: BTreeMap::new(),
