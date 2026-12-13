@@ -215,7 +215,7 @@ fn retain_boundary_points(
 }
 
 /// How many edge and station pairs [`conform_used_planar_stations`] may test for one
-/// face before it keeps the triangles as they are.
+/// face, over all of its outer rings, before it keeps the triangles as they are.
 const PLANAR_STATION_PAIR_BUDGET: u64 = 1_000_000;
 
 /// Split a triangle edge that only one triangle of a planar face uses wherever a
@@ -224,18 +224,19 @@ const PLANAR_STATION_PAIR_BUDGET: u64 = 1_000_000;
 /// T-junction in a closed body. No point moves or is added, the winding is kept and every
 /// new triangle has an area; `None` means nothing to split or the pair budget ran out,
 /// and an error means a split could not be proved safe. Either keeps the triangles.
+/// `pairs_left` is the face's budget, shared by its rings; it is zero once it ran out.
 fn conform_used_planar_stations(
     points: &[[f64; 2]],
     plane_x: [f64; 3],
     plane_y: [f64; 3],
     triangles: &[[u32; 3]],
+    pairs_left: &mut u64,
 ) -> Result<Option<Vec<[u32; 3]>>> {
     use crate::vector_math::{cross as vector_cross, dot};
     const DISTANCE_FT: f64 = 1e-10;
     let Some(&[u0, v0]) = points.first() else {
         return Ok(None);
     };
-    let mut pairs_left = PLANAR_STATION_PAIR_BUDGET;
     let key = |a: u32, b: u32| (a.min(b), a.max(b));
     let mut incidences = BTreeMap::<_, usize>::new();
     for &[a, b, c] in triangles {
@@ -289,10 +290,10 @@ fn conform_used_planar_stations(
         let end = by_axis[axis].partition_point(|&p| positions[p as usize][axis] <= hi);
         let mut ordered = Vec::new();
         for &p in &by_axis[axis][first..end] {
-            if pairs_left == 0 {
+            if *pairs_left == 0 {
                 return Ok(None);
             }
-            pairs_left -= 1;
+            *pairs_left -= 1;
             let toward = local(a, p);
             let along = dot(toward, run);
             if along > margin && along < length2 - margin {
@@ -1348,8 +1349,8 @@ fn face_indexed(g: &ObjectGraph, index: &PointerIndex<'_>, fi: usize) -> Result<
                     .count()
             })
             .collect();
-        let mut vertices = Vec::new();
-        let mut triangles = Vec::new();
+        let mut pairs_left = PLANAR_STATION_PAIR_BUDGET;
+        let mut rings = Vec::new();
         for (i, outer) in loops
             .iter()
             .enumerate()
@@ -1401,10 +1402,21 @@ fn face_indexed(g: &ObjectGraph, index: &PointerIndex<'_>, fi: usize) -> Result<
             });
             retain_boundary_points(&pts, &boundary_edges, &mut earcut_triangles)?;
             // A split that cannot be proved safe keeps the triangles above.
-            if let Ok(Some(conformed)) = conform_used_planar_stations(&pts, x, y, &earcut_triangles)
-            {
-                earcut_triangles = conformed;
-            }
+            let conformed =
+                conform_used_planar_stations(&pts, x, y, &earcut_triangles, &mut pairs_left)
+                    .ok()
+                    .flatten();
+            rings.push((pts, earcut_triangles, conformed, expected));
+        }
+        // A face whose rings ran out of the shared budget keeps every ring's triangles.
+        let budget_left = pairs_left > 0;
+        let mut vertices = Vec::new();
+        let mut triangles = Vec::new();
+        for (pts, original, conformed, expected) in rings {
+            let mut earcut_triangles = match conformed {
+                Some(conformed) if budget_left => conformed,
+                _ => original,
+            };
             let mut sum = 0.;
             let base = vertices.len() as u32;
             for t in &mut earcut_triangles {

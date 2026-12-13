@@ -114,4 +114,6 @@ def main(base, head, source, work):
 if __name__ == "__main__":
     if len(sys.argv) != 5:
         raise SystemExit(__doc__)
-    main(*map(Path, sys.argv[1:]))
+    # Executables stay as given, so `./rvt-ifc` is not looked up on PATH as `rvt-ifc`.
+    base, head, source, work = sys.argv[1:]
+    main(base, head, Path(source), Path(work))
