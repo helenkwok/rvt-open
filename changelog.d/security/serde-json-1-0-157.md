@@ -6,3 +6,13 @@
   use. Every lockfile now holds 1.0.157, and the library, the MCP server
   and the DWG crate ask for at least that version, so a build without
   the lockfile cannot pick an affected one.
+  The same serde_json release also fixes RUSTSEC-2026-0659 (1.0.105 up
+  to 1.0.155): reading JSON text straight into a map with `bool` keys
+  could build an error message that is not valid UTF-8. rvt-open reads
+  no such map.
+- **serde 1.0.230.** serde, serde_core and serde_derive 1.0.229 were
+  withdrawn from crates.io, so every lockfile now holds 1.0.230, and the
+  DWG crate's exact serde requirement moves with it. The library and the
+  MCP server keep asking for serde `1`, which a build without the
+  lockfile resolves to 1.0.230. 1.0.230 needs Rust 1.71, inside
+  rvt-open's minimum of 1.89.
