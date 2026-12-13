@@ -1251,16 +1251,25 @@ fn sloped_top_solid(entities: &[IfcEntity], index: usize, id: u32) -> Option<Sol
         // the parts of this piece already cut: an underside must cover the
         // plan once, so two faces looking down over the same part (sheets of
         // a saved mesh at two heights) leave the wall as it is.
-        let mut parts: Vec<Ring> = Vec::new();
+        let mut parts: Vec<(Ring, [f64; 4])> = Vec::new();
         for (triangle, plane) in &undersides {
             let part = clip_convex(&convex, triangle);
             if part.len() < 3 || area(&part) <= PIECE_ROUNDING_SQUARE_FEET {
                 continue;
             }
-            if parts
-                .iter()
-                .any(|seen| area(&clip_convex(&part, seen)).abs() > COVER_TOLERANCE_SQUARE_FEET)
-            {
+            // at most as many parts as a covered plan may have (the check is
+            // quadratic), and only parts whose bounds meet are clipped.
+            if parts.len() >= MAX_COVERED_PARTS {
+                return None;
+            }
+            let extent = bounds(&part);
+            if parts.iter().any(|(seen, at)| {
+                at[0] < extent[2]
+                    && extent[0] < at[2]
+                    && at[1] < extent[3]
+                    && extent[1] < at[3]
+                    && area(&clip_convex(&part, seen)).abs() > COVER_TOLERANCE_SQUARE_FEET
+            }) {
                 return None;
             }
             let rises = part.iter().all(|&point| {
@@ -1271,7 +1280,7 @@ fn sloped_top_solid(entities: &[IfcEntity], index: usize, id: u32) -> Option<Sol
                 return None;
             }
             held += area(&part);
-            parts.push(part.clone());
+            parts.push((part.clone(), extent));
             let local: Ring = part
                 .iter()
                 .map(|&point| to_local(&placement, point))
