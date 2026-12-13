@@ -945,6 +945,9 @@ pub fn append_typed_production_elements(
     // for the cut at the top of the floor or footing it stands on, and the
     // top of each floor, roof and ceiling: flat, a plane, or not known.
     let mut pending_bases: Vec<wall_tops::PendingBase> = Vec::new();
+    // Each wall whose base join names nothing and the elements only its Join
+    // Geometry cuts name, for the same cut where one reaches down to its base.
+    let mut pending_pair_bases: Vec<wall_tops::PendingBase> = Vec::new();
     // Each wall's location curve and the walls its record joins at each
     // end, in its order, for the ends drawn to the walls they meet.
     let mut pending_ends: Vec<wall_tops::PendingEnds> = Vec::new();
@@ -2007,7 +2010,20 @@ pub fn append_typed_production_elements(
                 pending_bases.push(wall_tops::PendingBase {
                     index: entity_index,
                     named,
+                    pair_only: false,
                 });
+            } else {
+                // no base join: the floors and roofs only its Join Geometry
+                // cuts name may still raise its base, where they reach down to it.
+                let pairs =
+                    crate::partition_schema_mvp::wall_top_pair_only_from_fields(&decoded.fields);
+                if !pairs.is_empty() {
+                    pending_pair_bases.push(wall_tops::PendingBase {
+                        index: entity_index,
+                        named: pairs,
+                        pair_only: true,
+                    });
+                }
             }
         }
         if policy.include_geometry && decoded.class == "Wall" {
@@ -2456,6 +2472,15 @@ pub fn append_typed_production_elements(
     wall_tops::cut_wall_bases(
         entities,
         &pending_bases,
+        &slab_shapes,
+        &end_steps,
+        &plate_roofs,
+    );
+    // then the walls whose base only a Join Geometry cut reaches; they are not
+    // among the walls whose ends are drawn on, which have a base join.
+    wall_tops::cut_wall_bases(
+        entities,
+        &pending_pair_bases,
         &slab_shapes,
         &end_steps,
         &plate_roofs,

@@ -1315,8 +1315,14 @@ pub(super) enum SlabTop {
 pub(super) struct PendingBase {
     /// The wall's entity index.
     pub index: usize,
-    /// The ElementIds its base join names.
+    /// The ElementIds its base join names, or, where `pair_only`, those only
+    /// its `CutPairGStep`s name.
     pub named: Vec<u32>,
+    /// Whether `named` are the elements a Join Geometry cut names, the wall's
+    /// base join naming none: such an element raises the base only where it
+    /// reaches down to the wall's base (its underside at or below it), as a
+    /// cut pair cuts the top only where the element reaches the top.
+    pub pair_only: bool,
 }
 
 /// How a wall's base is cut. `covered` is `None` where the element covers the
@@ -1480,6 +1486,27 @@ fn decide_base(
     wall: Option<Wall>,
     named: &[u32],
 ) -> BaseDecision {
+    decide_base_of(context, cutters, wall, named, false)
+}
+
+/// [`decide_base`], where `pair_only` says `named` are the elements only the
+/// wall's Join Geometry cuts name: an element whose top is not known is passed
+/// over rather than leaving the wall, and one whose underside lies above the
+/// wall's base does not count, since a Join Geometry cut takes the volume the
+/// two share, which is the wall's base only where the element reaches down to
+/// it. Measured on the BIM4LCA office in timber: 7 walls on Level_05 whose
+/// base join names nothing stand on the roof plates 1861193 and 1863610 that
+/// their cut pairs name, and Revit's export raises their base to the plates'
+/// top (0.56 m above their own base); the 2 drawn as one plain extrusion now
+/// start there, and the 5 whose top is stepped keep their base, as a stepped
+/// wall does under a base join.
+fn decide_base_of(
+    context: &BaseContext<'_>,
+    cutters: &mut HashMap<u32, Option<Cutter>>,
+    wall: Option<Wall>,
+    named: &[u32],
+    pair_only: bool,
+) -> BaseDecision {
     let BaseContext {
         entities,
         gathered,
@@ -1508,6 +1535,9 @@ fn decide_base(
         // whatever else the wall names.
         let top = shapes.get(&id).copied();
         if top == Some(SlabTop::NotRead) {
+            if pair_only {
+                continue;
+            }
             return BaseDecision::Left("slab_shape_not_read");
         }
         let plane = match top {
@@ -1531,6 +1561,9 @@ fn decide_base(
         else {
             continue;
         };
+        if pair_only && cutter.underside > wall.base + UNDERSIDE_TOLERANCE_FEET {
+            continue;
+        }
         built = true;
         // The whole plan, or the part of it the element covers: Revit
         // takes the wall's base up to the element's top where the two share
@@ -1643,16 +1676,25 @@ fn decide_bases(
     };
     let mut cutters: HashMap<u32, Option<Cutter>> = HashMap::new();
     let mut decisions = Vec::new();
-    for PendingBase { index, named } in pending {
-        let decision = decide_base(
+    for PendingBase {
+        index,
+        named,
+        pair_only,
+    } in pending
+    {
+        let decision = decide_base_of(
             &context,
             &mut cutters,
             entities.get(*index).and_then(build_wall),
             named,
+            *pair_only,
         );
-        let edited = named
-            .iter()
-            .any(|id| matches!(shapes.get(id), Some(SlabTop::Plane(_) | SlabTop::NotRead)));
+        // a wall only cut pairs name elements for is cut or left as it was,
+        // with no reason: its base join names nothing.
+        let edited = !*pair_only
+            && named
+                .iter()
+                .any(|id| matches!(shapes.get(id), Some(SlabTop::Plane(_) | SlabTop::NotRead)));
         if matches!(decision, BaseDecision::Cut(_)) || edited {
             decisions.push((*index, decision));
         }
