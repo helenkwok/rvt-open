@@ -734,12 +734,11 @@ fn cut_walls_under_meshed_roofs(rf: &mut RevitFile, model: &mut IfcModel, notes:
                 return None;
             };
             let roof = u32::try_from(roof).ok()?;
-            meshed
-                .contains(&roof)
-                .then_some((*walls.get(id)?, roof))
+            meshed.contains(&roof).then_some((*walls.get(id)?, roof))
         })
         .collect();
-    let cut = crate::ifc::export_content::cut_wall_tops_under_meshed_roofs(&mut model.entities, &pending);
+    let cut =
+        crate::ifc::export_content::cut_wall_tops_under_meshed_roofs(&mut model.entities, &pending);
     if cut > 0 {
         notes.push(format!(
             "{cut} walls under a roof drawn from its saved graphics cut along the roof's underside"

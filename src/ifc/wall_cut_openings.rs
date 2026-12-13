@@ -99,6 +99,7 @@ pub(super) mod reason {
     pub const RECTANGLE_NOT_IN_WALL: &str = "rectangular_opening_not_in_wall";
     pub const CURTAIN_BOX_NOT_READ: &str = "curtain_wall_box_not_read";
     pub const CURTAIN_NOT_IN_WALL: &str = "curtain_wall_not_in_wall";
+    pub const CURTAIN_COVERS_WALL: &str = "curtain_wall_box_covers_whole_wall";
     pub const CABINET_SOLID_NOT_READ: &str = "cabinet_cut_solid_not_read";
     pub const CABINET_NOT_IN_WALL: &str = "cabinet_not_reaching_wall";
     pub const DOOR_FLAG_NOT_READ: &str = "door_cut_flag_not_read";
@@ -441,6 +442,18 @@ fn curtain_cut(
     } else {
         (up, source)
     };
+    // A wall wholly inside the curtain wall's box, once clipped, would lose
+    // all of its body; Revit's export leaves such a wall whole (the one
+    // measured: a wall of the MEP samples behind a curtain wall over several
+    // storeys and past both its ends).
+    if source.is_some()
+        && along[0] <= host.along[0] + CURTAIN_INSET_FEET
+        && along[1] >= host.along[1] - CURTAIN_INSET_FEET
+        && up[0] <= HEIGHT_TOLERANCE_FEET
+        && up[1] >= host.height - HEIGHT_TOLERANCE_FEET
+    {
+        return Err(reason::CURTAIN_COVERS_WALL);
+    }
     Ok(Cut {
         source,
         along,
