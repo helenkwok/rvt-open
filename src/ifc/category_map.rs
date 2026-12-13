@@ -563,10 +563,26 @@ pub fn lookup(revit_class: &str) -> Option<&'static Mapping> {
 /// four types of them and none on the occurrences, which is what rvt-open's
 /// 2027 rule for slabs gives ([`predefined_type_left_out`]). No model with a
 /// Revit export that Measure holds has a foundation of any kind.
+///
+/// A family instance of the category takes the same mapping: the exporter's
+/// source gives it its class from that table too, and Revit 2024's IFC4
+/// exports of Autodesk's `rst_basic` and Snowdon Towers Structural samples
+/// write every one of their piles, round foundations and pile caps as
+/// `IfcSlab` `BASESLAB`. No isolated pad footing is in them.
 pub static FOUNDATION_SLAB: Mapping = Mapping {
     revit_class: "StructuralFoundation",
     ifc_type: "IFCSLAB",
     predefined_type: Some("BASESLAB"),
+};
+
+/// A wall foundation (`ContFooting`) of the Structural Foundations category,
+/// the one kind the exporter's source sends to `FootingExporter`
+/// (`Exporter.cs`, cited and not quoted), and which the same exports write as
+/// `IfcFooting` with `STRIP_FOOTING`.
+pub static FOUNDATION_STRIP_FOOTING: Mapping = Mapping {
+    revit_class: "StructuralFoundation",
+    ifc_type: "IFCFOOTING",
+    predefined_type: Some("STRIP_FOOTING"),
 };
 
 /// The structural usage a framing instance's record stores (the field
@@ -608,8 +624,10 @@ pub static HORIZONTAL_BRACING_BRACE: Mapping = Mapping {
 /// [`lookup`] for an element whose record names its own class
 /// (`record_class`) and, for a framing instance, its structural usage:
 /// a floor of the Structural Foundations category is a slab
-/// ([`FOUNDATION_SLAB`]), where an isolated or wall footing, a family instance
-/// or a `ContFooting`, stays the category's footing; a framing instance whose
+/// ([`FOUNDATION_SLAB`]), and so is a family instance of the category; a wall
+/// foundation, a `ContFooting`, is a strip footing
+/// ([`FOUNDATION_STRIP_FOOTING`]); a record that names no class keeps the
+/// category's footing; a framing instance whose
 /// usage is [`HORIZONTAL_BRACING_USAGE`] is a member
 /// ([`HORIZONTAL_BRACING_MEMBER`]), where every other stays a beam.
 pub fn lookup_for_record(
@@ -617,8 +635,12 @@ pub fn lookup_for_record(
     record_class: Option<&str>,
     structural_usage: Option<u64>,
 ) -> Option<&'static Mapping> {
-    if revit_class == "StructuralFoundation" && record_class == Some("Floor") {
-        return Some(&FOUNDATION_SLAB);
+    if revit_class == "StructuralFoundation" {
+        match record_class {
+            Some("Floor" | "FamilyInstance") => return Some(&FOUNDATION_SLAB),
+            Some("ContFooting") => return Some(&FOUNDATION_STRIP_FOOTING),
+            _ => {}
+        }
     }
     if revit_class == "StructuralFraming" && structural_usage == Some(HORIZONTAL_BRACING_USAGE) {
         return Some(&HORIZONTAL_BRACING_MEMBER);
@@ -1696,6 +1718,44 @@ pub fn predefined_type_left_out(ifc_type: &str, revit_version: Option<u32>) -> b
             .iter()
             .chain(PREDEFINED_TYPE_LEFT_OUT_CLASSES_FROM_SOURCE.iter())
             .any(|class| class.eq_ignore_ascii_case(ifc_type))
+}
+
+/// The first release whose saves have a flight type that rvt-open would write
+/// `NOTDEFINED` written `USERDEFINED` instead, with `NOTDEFINED` as its
+/// `ElementType`. Autodesk's public exporter source
+/// (`Source/Revit.IFC.Export/Utility/IFCExportInfoPair.cs`, tag
+/// `IFC_v27.3.0.12`; CLEANROOM.md source 5, cited and not quoted) turns a
+/// predefined type assigned as `NOTDEFINED` into `USERDEFINED` and keeps the
+/// value, which `IFCInstanceExporter.SetElementType` writes as `ElementType`;
+/// the tags `IFC_v24.3.40` to `IFC_v27.0.1.1` do not. It applies only where the
+/// exporter assigns `NOTDEFINED`: a type with no value set keeps none, and
+/// `GetPredefinedTypeOrDefault` writes `NOTDEFINED` without that step, so wall,
+/// railing, furniture and proxy types keep `NOTDEFINED`.
+/// `StairsExporter.ExportStairsAsContainer` assigns a flight type the shape
+/// `GetValidatedStairFlightType` names, `NOTDEFINED` for a run style it cannot
+/// name. rvt-open reads a run's style only as straight, spiral or sketched, so
+/// a winder run, which the exporter names `WINDER`, would be `NOTDEFINED` too:
+/// the step is taken only for a type all of whose flights are runs whose native
+/// graph holds a sketched run cell (`native_stairs::SKETCHED_RUN_CELL`,
+/// `IfcModel::sketched_runs`), the style the exporter leaves `NOTDEFINED`. Stair
+/// types are not taken: the `NOTDEFINED` stair types include floors and ladders
+/// written as `IfcStair`, and the exporter path that types those, and whether it
+/// hands over `NOTDEFINED`, is not read. An exporter build older than 27.3
+/// writes `NOTDEFINED` on a 2027 save, and the file does not say which exporter
+/// read it. A 2027 save can only be exported by Revit 2027 or later.
+pub const UNNAMED_FLIGHT_TYPE_USERDEFINED_FROM: u32 = 2027;
+
+/// The type entities [`UNNAMED_FLIGHT_TYPE_USERDEFINED_FROM`] applies to.
+pub const UNNAMED_TYPE_USERDEFINED_CLASSES: [&str; 1] = ["IFCSTAIRFLIGHTTYPE"];
+
+/// Whether a `type_entity` that rvt-open would write `NOTDEFINED` in a file
+/// Revit `revit_version` saved is written `USERDEFINED`, with `NOTDEFINED` as
+/// its `ElementType`.
+pub fn unnamed_type_written_userdefined(type_entity: &str, revit_version: Option<u32>) -> bool {
+    revit_version.is_some_and(|version| version >= UNNAMED_FLIGHT_TYPE_USERDEFINED_FROM)
+        && UNNAMED_TYPE_USERDEFINED_CLASSES
+            .iter()
+            .any(|class| class.eq_ignore_ascii_case(type_entity))
 }
 
 /// Look up the IFC entity type a "IFC Export As" override value names.

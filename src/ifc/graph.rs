@@ -646,6 +646,8 @@ impl IfcxGraph {
             georeference: de(from_meta("georeference")),
             sun: de(from_meta("sun")),
             grids: de::<Option<_>>(from_meta("grids")).unwrap_or_default(),
+            // A file written before the runs were recorded has none.
+            sketched_runs: de::<Option<_>>(from_meta("sketched_runs")).unwrap_or_default(),
             ..IfcModel::default()
         };
         model.global_ids.document = de(from_meta("global_ids_document"));
@@ -1708,6 +1710,9 @@ impl Builder {
         });
         if !model.grids.is_empty() {
             project_model["grids"] = json!(model.grids);
+        }
+        if !model.sketched_runs.is_empty() {
+            project_model["sketched_runs"] = json!(model.sketched_runs);
         }
         if let Some(ns) = &model.global_ids.guid_namespace {
             project_model["global_ids_guid_namespace"] = json!(ns);

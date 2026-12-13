@@ -61,6 +61,7 @@ hardening fuzz_regressions
 hardening history_hardening
 hardening skipped_members
 hardening stream_size_guards
+hardening symbol_graphics_hardening
 hardening view_camera_hardening
 real      arc_wall_corpus
 real      boxless_room
@@ -183,6 +184,7 @@ real      spatial_property_sets
 real      resave_stable_ids
 real      shared_shapes
 real      stable_exports
+real      symbol_graphics corpus=nordic
 real      tapered_walls_2025
 real      type_global_ids
 real      typed_no_geometry_types
