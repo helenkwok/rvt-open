@@ -1129,7 +1129,8 @@ pub fn append_typed_production_elements(
         // a floor or a family instance of the Structural Foundations category
         // is a slab, not a footing, a wall foundation is a strip footing, and a
         // horizontal bracing is a member, not a beam; the record names its own
-        // class and a framing instance its usage.
+        // class and a framing instance its usage. Before 2024 a record names no
+        // class, and a wall foundation takes its native record's.
         let record_class = record_class(&decoded);
         let mapping = record_mapping(&decoded);
         if mapping.is_none() && policy.require_mapped_ifc_type {
@@ -5950,12 +5951,14 @@ fn space_covering_property_set(decoded: &DecodedElement) -> Option<PropertySet> 
 /// The class an element's record names for itself (`FamilyInstance`,
 /// `Floor`, `ContFooting`), where the record stores one.
 fn record_class(decoded: &DecodedElement) -> Option<&str> {
-    decoded.fields.iter().find_map(|(name, value)| match value {
-        InstanceField::String(text) if name == crate::partition_schema_mvp::REVIT_CLASS_FIELD => {
-            Some(text.as_str())
-        }
-        _ => None,
-    })
+    let text_field = |field: &str| {
+        decoded.fields.iter().find_map(|(name, value)| match value {
+            InstanceField::String(text) if name == field => Some(text.as_str()),
+            _ => None,
+        })
+    };
+    text_field(crate::partition_schema_mvp::REVIT_CLASS_FIELD)
+        .or_else(|| text_field(crate::partition_schema_mvp::NATIVE_RECORD_CLASS_FIELD))
 }
 
 /// The mapping the export writes an element with before any "Export to IFC
