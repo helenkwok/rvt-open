@@ -64,10 +64,15 @@ def lfs_batch_link(url, a):
         return None
     actions = objects[0].get("actions")
     download = actions.get("download") if isinstance(actions, dict) else None
-    if not isinstance(download, dict) or not isinstance(download.get("href"), str):
+    href = download.get("href") if isinstance(download, dict) else None
+    if not isinstance(href, str) or urllib.parse.urlsplit(href).scheme != "https" \
+            or not urllib.parse.urlsplit(href).netloc:
         return None
-    header = download.get("header")
-    return download["href"], header if isinstance(header, dict) else {}
+    header = download.get("header") or {}
+    if not isinstance(header, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in header.items()):
+        return None
+    return href, header
 
 def sha256(path):
     h = hashlib.sha256()
