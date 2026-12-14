@@ -4819,10 +4819,16 @@ pub(crate) fn apply_record_level_reference_storeys(
             type_guid,
             storey_index,
             property_set,
+            predefined_type,
             ..
         } = entity
         {
-            if ifc_type == "IFCBEAM" {
+            // a purlin of a Revit 2026 save (`category_map::PURLIN_MEMBER`)
+            // is framing written as a member and joins its beam system as
+            // a beam does.
+            let purlin = ifc_type == category_map::PURLIN_MEMBER.ifc_type
+                && predefined_type.as_deref() == category_map::PURLIN_MEMBER.predefined_type;
+            if ifc_type == "IFCBEAM" || purlin {
                 let integer_prop = |wanted: &str| {
                     property_set.as_ref()?.properties.iter().find_map(|p| {
                         if p.name != wanted {
