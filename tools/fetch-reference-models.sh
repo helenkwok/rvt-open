@@ -57,8 +57,17 @@ def lfs_batch_link(url, a):
         headers={"Accept": "application/vnd.git-lfs+json", "Content-Type": "application/vnd.git-lfs+json",
                  "User-Agent": "rvt-open fetch-reference-models"})
     with urllib.request.urlopen(request, timeout=60) as response:
-        download = json.load(response)["objects"][0]["actions"]["download"]
-    return download["href"], download.get("header", {})
+        reply = json.load(response)
+    # Any other shape falls back to the original URL.
+    objects = reply.get("objects") if isinstance(reply, dict) else None
+    if not isinstance(objects, list) or not objects or not isinstance(objects[0], dict):
+        return None
+    actions = objects[0].get("actions")
+    download = actions.get("download") if isinstance(actions, dict) else None
+    if not isinstance(download, dict) or not isinstance(download.get("href"), str):
+        return None
+    header = download.get("header")
+    return download["href"], header if isinstance(header, dict) else {}
 
 def sha256(path):
     h = hashlib.sha256()
