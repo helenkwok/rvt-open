@@ -96,8 +96,9 @@ def main():
     for (theirs, mine), count in sorted(unread.items()):
         print(f"  {count:4d}  Revit {theirs:<24} rvt-open {mine}")
     if "--list" in sys.argv[1:]:
-        for tag, theirs, mine, shape, n in sorted(rows):
-            print(f"stair {tag} Revit {theirs} rvt-open {mine} runs {shape} slabs {n}")
+        # Tag is optional in IFC: untagged stairs list last, as "-".
+        for tag, theirs, mine, shape, n in sorted(rows, key=lambda r: (r[0] is None, str(r[0] or ""))):
+            print(f"stair {tag or '-'} Revit {theirs} rvt-open {mine} runs {shape} slabs {n}")
 
 
 if __name__ == "__main__":
