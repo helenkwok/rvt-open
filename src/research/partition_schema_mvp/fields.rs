@@ -1035,7 +1035,9 @@ pub const BEAM_ROTATION_FIELD: &str = "m_beam_cross_section_rotation";
 /// its `FamilyInstance` in its native record (`InsertableInst`, a 4-byte
 /// integer). Which value is which usage is read from files, not from the
 /// API's enumeration: [`crate::ifc::category_map::HORIZONTAL_BRACING_USAGE`] and
-/// [`crate::ifc::category_map::BRACE_USAGE`] are the values observed to move a class.
+/// [`crate::ifc::category_map::BRACE_USAGE`] are the values observed to move a class,
+/// and [`crate::ifc::category_map::JOIST_USAGE`] and
+/// [`crate::ifc::category_map::PURLIN_USAGE`] on [`USAGE_CLASS_REVIT_VERSIONS`].
 pub const STRUCT_USAGE_FIELD: &str = "m_struct_usage";
 
 /// Releases on which a horizontal bracing's type object is written with the
@@ -1047,6 +1049,19 @@ pub const BRACE_TYPE_REVIT_VERSIONS: &[u32] = &[2027];
 
 /// Field marking a horizontal bracing on one of [`BRACE_TYPE_REVIT_VERSIONS`].
 pub const BRACE_TYPE_FIELD: &str = "m_brace_type";
+
+/// The releases on which a framing instance's stored usage
+/// ([`STRUCT_USAGE_FIELD`]) gives its class: Revit 2026's IFC4 export of
+/// `rst_basic`'s own 2026 save writes each of its 198 framing instances with
+/// usage 4 as `IfcBeam` `JOIST` and each of its 102 with usage 5 as
+/// `IfcMember` `PURLIN`, by Tag, and on their types. Revit 2024 cannot open a
+/// 2026 save, so a 2026 exporter's is the only export such a save has; Revit
+/// 2024's exports of earlier saves write them `BEAM`. No export of a 2025 or
+/// 2027 save's framing is measured, so neither release is taken.
+pub const USAGE_CLASS_REVIT_VERSIONS: &[u32] = &[2026];
+
+/// Field marking a framing instance on one of [`USAGE_CLASS_REVIT_VERSIONS`].
+pub const USAGE_CLASS_RELEASE_FIELD: &str = "m_usage_class_release";
 
 /// Fields holding the first end of a beam's location line, model feet
 pub const BEAM_AXIS_START_FIELDS: [&str; 3] = [
