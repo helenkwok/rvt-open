@@ -421,8 +421,9 @@ pub(super) fn attach_beam_axes(
 /// [`STRUCT_USAGE_FIELD`], the `m_structUsage` of its record's root: a
 /// usage whose copies disagree, or whose record is not read, is not given. A
 /// horizontal bracing on [`BRACE_TYPE_REVIT_VERSIONS`] also carries
-/// [`BRACE_TYPE_FIELD`], and a framing element with a usage on
-/// [`USAGE_CLASS_REVIT_VERSIONS`] carries [`USAGE_CLASS_RELEASE_FIELD`].
+/// [`BRACE_TYPE_FIELD`], and a framing element with a usage in a file saved
+/// by one of [`USAGE_CLASS_REVIT_VERSIONS`] (`BasicFileInfo`'s version, not
+/// the layout release) carries [`USAGE_CLASS_RELEASE_FIELD`].
 pub(super) fn attach_beam_rotations(
     rf: &mut RevitFile,
     revit_version: u32,
@@ -437,6 +438,11 @@ pub(super) fn attach_beam_rotations(
     if beams.is_empty() {
         return;
     }
+    // the usage classes follow the release that saved the file, the only
+    // release whose exporter can export it, not the layout its records take.
+    let saving_release = rf
+        .basic_file_info()
+        .map_or(revit_version, |info| info.version);
     let options = crate::native_document::Options {
         selected_ids: beams,
         releases: crate::native_document::NATIVE_RELEASES,
@@ -495,7 +501,7 @@ pub(super) fn attach_beam_rotations(
                     .fields
                     .push((BRACE_TYPE_FIELD.into(), InstanceField::Bool(true)));
             }
-            if USAGE_CLASS_REVIT_VERSIONS.contains(&revit_version) {
+            if USAGE_CLASS_REVIT_VERSIONS.contains(&saving_release) {
                 element
                     .fields
                     .push((USAGE_CLASS_RELEASE_FIELD.into(), InstanceField::Bool(true)));
