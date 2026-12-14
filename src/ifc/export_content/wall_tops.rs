@@ -9,7 +9,7 @@
 //! - the element is a slab, roof or footing drawn as a plain extrusion (or
 //!   several pieces at one height), so that its underside is level across
 //!   the wall. A roof drawn from its slopes is a solid and is left out here;
-//!   on Revit 2025 to 2027 the walls under one are cut along it instead (below). A roof drawn as
+//!   on Revit 2024 to 2027 the walls under one are cut along it instead (below). A roof drawn as
 //!   a plain extrusion counts only where its record box is exactly its
 //!   type's layers and its plan outline is read: a roof by extrusion that the
 //!   release's readers do not read is its record box, deeper than its layers,
@@ -71,7 +71,7 @@
 //!
 //! A wall that no level underside cuts, whose top join names one roof and
 //! nothing else, and whose roof is drawn from its slopes as one solid of faces,
-//! is cut along that roof's underside on Revit 2025 to 2027
+//! is cut along that roof's underside on Revit 2024 to 2027
 //! (`SLOPED_ROOF_WALL_TOP_REVIT_VERSIONS`): each convex piece of its plan, cut
 //! by the plan of each face of the roof that looks down, rises to that face's
 //! plane, one item each, with `BodyHeightSource` `wall_top_cut_along_sloped_roof`.
@@ -1082,6 +1082,55 @@ pub(super) fn cut_wall_tops(
     }
 }
 
+/// Cut each wall of `pending` (its entity index and the roof its top join
+/// names alone) along that roof's underside, where the roof is drawn from
+/// the mesh Revit saved for it because its slopes are not read: the
+/// saved-graphics pass draws it after [`cut_wall_tops`] ran, so the wall was
+/// left standing at its own top through the roof. The cut is the one a roof
+/// drawn from its slopes gives ([`sloped_top_solid`]: each convex piece of
+/// the wall's plan rises to the plane of the roof face above it, and a wall
+/// the faces looking down do not cover once, or that the underside crosses
+/// above its top or below its base, keeps its body), with the same
+/// `BodyHeightSource` and `TopCoverElementId`. Measured on the BIM4LCA housing
+/// models at building permit, whose shed roofs are drawn from their saved
+/// graphics: Revit 2024's own exports cut the walls under them so. Returns how
+/// many walls it cut.
+pub(super) fn cut_wall_tops_under_meshed_roofs(
+    entities: &mut [IfcEntity],
+    pending: &[(usize, u32)],
+) -> usize {
+    let cuts: Vec<(usize, u32, SolidShape)> = pending
+        .iter()
+        .filter_map(|&(index, id)| Some((index, id, sloped_top_solid(entities, index, id)?)))
+        .collect();
+    let count = cuts.len();
+    for (index, id, shape) in cuts {
+        let Some(IfcEntity::BuildingElement {
+            solid_shape,
+            property_set,
+            ..
+        }) = entities.get_mut(index)
+        else {
+            continue;
+        };
+        *solid_shape = Some(shape);
+        if let Some(set) = property_set
+            .as_mut()
+            .filter(|set| set.name == ELEMENT_RECORD_PROPERTY_SET)
+        {
+            set.properties.push(Property {
+                name: "BodyHeightSource".into(),
+                value: PropertyValue::Text(WALL_TOP_SLOPED_BODY_HEIGHT_SOURCE.into()),
+            });
+            set.properties.push(Property {
+                name: "TopCoverElementId".into(),
+                value: PropertyValue::Integer(i64::from(id)),
+            });
+        }
+    }
+    count
+}
+
 /// The ElementIds `wall`'s top join names, without those only a cut pair names.
 fn top_join_names(wall: &Pending) -> Vec<u32> {
     wall.named
@@ -1122,15 +1171,25 @@ fn sloped_top_solid(entities: &[IfcEntity], index: usize, id: u32) -> Option<Sol
         ifc_type,
         location_feet: Some(roof_location),
         rotation_radians: roof_rotation,
-        solid_shape:
-            Some(SolidShape::FacetedBrep {
-                vertices_feet,
-                triangles,
-            }),
+        solid_shape: Some(shape),
         ..
     } = roof
     else {
         return None;
+    };
+    // a roof drawn from its slopes, or one the saved graphics drew whose
+    // slopes are not read (`cut_wall_tops_under_meshed_roofs`).
+    let (vertices_feet, triangles) = match shape {
+        SolidShape::FacetedBrep {
+            vertices_feet,
+            triangles,
+        }
+        | SolidShape::TriangulatedFaceSet {
+            vertices_feet,
+            triangles,
+            ..
+        } => (vertices_feet, triangles),
+        _ => return None,
     };
     if ifc_type.as_str() != "IFCROOF" {
         return None;
@@ -1189,10 +1248,29 @@ fn sloped_top_solid(entities: &[IfcEntity], index: usize, id: u32) -> Option<Sol
     let mut items = Vec::new();
     let mut held = 0.0;
     for convex in convex_pieces(&model)? {
+        // the parts of this piece already cut: an underside must cover the
+        // plan once, so two faces looking down over the same part (sheets of
+        // a saved mesh at two heights) leave the wall as it is.
+        let mut parts: Vec<(Ring, [f64; 4])> = Vec::new();
         for (triangle, plane) in &undersides {
             let part = clip_convex(&convex, triangle);
             if part.len() < 3 || area(&part) <= PIECE_ROUNDING_SQUARE_FEET {
                 continue;
+            }
+            // at most as many parts as a covered plan may have (the check is
+            // quadratic), and only parts whose bounds meet are clipped.
+            if parts.len() >= MAX_COVERED_PARTS {
+                return None;
+            }
+            let extent = bounds(&part);
+            if parts.iter().any(|(seen, at)| {
+                at[0] < extent[2]
+                    && extent[0] < at[2]
+                    && at[1] < extent[3]
+                    && extent[1] < at[3]
+                    && area(&clip_convex(&part, seen)).abs() > COVER_TOLERANCE_SQUARE_FEET
+            }) {
+                return None;
             }
             let rises = part.iter().all(|&point| {
                 let at = height(plane, point);
@@ -1202,6 +1280,7 @@ fn sloped_top_solid(entities: &[IfcEntity], index: usize, id: u32) -> Option<Sol
                 return None;
             }
             held += area(&part);
+            parts.push((part.clone(), extent));
             let local: Ring = part
                 .iter()
                 .map(|&point| to_local(&placement, point))
@@ -1256,8 +1335,14 @@ pub(super) enum SlabTop {
 pub(super) struct PendingBase {
     /// The wall's entity index.
     pub index: usize,
-    /// The ElementIds its base join names.
+    /// The ElementIds its base join names, or, where `pair_only`, those only
+    /// its `CutPairGStep`s name.
     pub named: Vec<u32>,
+    /// Whether `named` are the elements a Join Geometry cut names, the wall's
+    /// base join naming none: such an element raises the base only where it
+    /// reaches down to the wall's base (its underside at or below it), as a
+    /// cut pair cuts the top only where the element reaches the top.
+    pub pair_only: bool,
 }
 
 /// How a wall's base is cut. `covered` is `None` where the element covers the
@@ -1421,6 +1506,27 @@ fn decide_base(
     wall: Option<Wall>,
     named: &[u32],
 ) -> BaseDecision {
+    decide_base_of(context, cutters, wall, named, false)
+}
+
+/// [`decide_base`], where `pair_only` says `named` are the elements only the
+/// wall's Join Geometry cuts name: an element whose top is not known is passed
+/// over rather than leaving the wall, and one whose underside lies above the
+/// wall's base does not count, since a Join Geometry cut takes the volume the
+/// two share, which is the wall's base only where the element reaches down to
+/// it. Measured on the BIM4LCA office in timber: 7 walls on Level_05 whose
+/// base join names nothing stand on the roof plates 1861193 and 1863610 that
+/// their cut pairs name, and Revit's export raises their base to the plates'
+/// top (0.56 m above their own base); the 2 drawn as one plain extrusion now
+/// start there, and the 5 whose top is stepped keep their base, as a stepped
+/// wall does under a base join.
+fn decide_base_of(
+    context: &BaseContext<'_>,
+    cutters: &mut HashMap<u32, Option<Cutter>>,
+    wall: Option<Wall>,
+    named: &[u32],
+    pair_only: bool,
+) -> BaseDecision {
     let BaseContext {
         entities,
         gathered,
@@ -1449,6 +1555,9 @@ fn decide_base(
         // whatever else the wall names.
         let top = shapes.get(&id).copied();
         if top == Some(SlabTop::NotRead) {
+            if pair_only {
+                continue;
+            }
             return BaseDecision::Left("slab_shape_not_read");
         }
         let plane = match top {
@@ -1472,6 +1581,13 @@ fn decide_base(
         else {
             continue;
         };
+        // a Join Geometry plate counts only where it is level and reaches
+        // down to the base: a shape-edited floor's underside over the wall is
+        // not its box's base, which is all that is read here.
+        if pair_only && (plane.is_some() || cutter.underside > wall.base + UNDERSIDE_TOLERANCE_FEET)
+        {
+            continue;
+        }
         built = true;
         // The whole plan, or the part of it the element covers: Revit
         // takes the wall's base up to the element's top where the two share
@@ -1584,16 +1700,25 @@ fn decide_bases(
     };
     let mut cutters: HashMap<u32, Option<Cutter>> = HashMap::new();
     let mut decisions = Vec::new();
-    for PendingBase { index, named } in pending {
-        let decision = decide_base(
+    for PendingBase {
+        index,
+        named,
+        pair_only,
+    } in pending
+    {
+        let decision = decide_base_of(
             &context,
             &mut cutters,
             entities.get(*index).and_then(build_wall),
             named,
+            *pair_only,
         );
-        let edited = named
-            .iter()
-            .any(|id| matches!(shapes.get(id), Some(SlabTop::Plane(_) | SlabTop::NotRead)));
+        // a wall only cut pairs name elements for is cut or left as it was,
+        // with no reason: its base join names nothing.
+        let edited = !*pair_only
+            && named
+                .iter()
+                .any(|id| matches!(shapes.get(id), Some(SlabTop::Plane(_) | SlabTop::NotRead)));
         if matches!(decision, BaseDecision::Cut(_)) || edited {
             decisions.push((*index, decision));
         }

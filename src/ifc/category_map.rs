@@ -592,7 +592,9 @@ pub static FOUNDATION_STRIP_FOOTING: Mapping = Mapping {
 /// reporter's Revit 2027 structural model (counts only), of 915 framing
 /// instances the 485 with stored usage 3 (Girder in Revit's schedule) and the
 /// 429 with 6 (Other) are `IfcBeam` in Revit's export, and the one with 8
-/// (Horizontal Bracing) is `IfcMember`. No other value is observed to move.
+/// (Horizontal Bracing) is `IfcMember`. The only evidence is that Revit 2027
+/// save; the rule has no release gate. [`BRACE_USAGE`] is the one other value
+/// observed to move.
 pub const HORIZONTAL_BRACING_USAGE: u64 = 8;
 
 /// A horizontal bracing, which Revit's export writes as `IfcMember` and not as
@@ -622,6 +624,69 @@ pub static HORIZONTAL_BRACING_BRACE: Mapping = Mapping {
     predefined_type: Some("BRACE"),
 };
 
+/// The structural usage a framing instance's record stores for the braces
+/// Revit's IFC4 exports write as `IfcMember` `BRACE`. Read from the files, not
+/// from the API's enumeration: by Tag, `rst_advanced` 2019's 22 framing
+/// instances with usage 12 are exactly the 22 `IfcMember` `BRACE` of Revit
+/// 2024's export (24.3.60) and of Revit 2026's (26.5.0.14, upgrading the file),
+/// all of one hollow-section type. The two exports disagree on other usages:
+/// the 4 of that type with usage 11 are `IfcBeam` in Revit 2024's and
+/// `IfcMember` `CHORD` in Revit 2026's, so usage 11 stays a beam. How Revit
+/// 2024 classes a brace is a native call whose source is not open; the
+/// exporter source of 2025 on (CLEANROOM.md source 5, cited and not quoted)
+/// swaps a framing instance's category for its usage's sub-category. The only
+/// other files that hold usage 12 are `rst_advanced` 2015 and `rst_basic` 2015
+/// (22 each), which no Revit IFC4 export covers.
+pub const BRACE_USAGE: u64 = 12;
+
+/// A framing instance with [`BRACE_USAGE`], written as Revit 2024's export of
+/// `rst_advanced` 2019 writes its 22: `IfcMember` with `BRACE` on the
+/// occurrence and on its `IfcMemberType`. On a save of
+/// [`PREDEFINED_TYPE_LEFT_OUT_FROM`] or later the occurrence of a member
+/// writes none ([`predefined_type_left_out`]) and only the type takes it.
+pub static BRACE_MEMBER: Mapping = Mapping {
+    revit_class: "StructuralFraming",
+    ifc_type: "IFCMEMBER",
+    predefined_type: Some("BRACE"),
+};
+
+/// The structural usage a framing instance's record stores for the joists
+/// Revit 2026's IFC4 export writes as `IfcBeam` `JOIST`: by Tag, the 198
+/// framing instances of `rst_basic`'s own 2026 save with usage 4 are exactly
+/// that export's 198 `JOIST`, on occurrence and type. Revit 2024's exports of
+/// `rst_basic`'s 2024 save and of `rst_advanced`'s 2019 save write their
+/// usage-4 framing as `BEAM`, so the class follows the usage only on the
+/// releases of `partition_schema_mvp::USAGE_CLASS_REVIT_VERSIONS`, the ones a
+/// Revit 2024 export cannot exist for.
+pub const JOIST_USAGE: u64 = 4;
+
+/// A framing instance with [`JOIST_USAGE`] on a save of
+/// `partition_schema_mvp::USAGE_CLASS_REVIT_VERSIONS`: `IfcBeam` `JOIST`, as
+/// Revit 2026's export of `rst_basic`'s own 2026 save writes its 198.
+pub static JOIST_BEAM: Mapping = Mapping {
+    revit_class: "StructuralFraming",
+    ifc_type: "IFCBEAM",
+    predefined_type: Some("JOIST"),
+};
+
+/// The structural usage a framing instance's record stores for the purlins
+/// Revit 2026's IFC4 export writes as `IfcMember` `PURLIN`: by Tag, the 102
+/// framing instances of `rst_basic`'s own 2026 save with usage 5 are exactly
+/// that export's 102 `PURLIN` members, on occurrence and type. Revit 2024's
+/// export of `rst_basic`'s 2024 save writes them `IfcBeam` `BEAM`, so the
+/// class follows the usage only on the releases of
+/// `partition_schema_mvp::USAGE_CLASS_REVIT_VERSIONS`.
+pub const PURLIN_USAGE: u64 = 5;
+
+/// A framing instance with [`PURLIN_USAGE`] on a save of
+/// `partition_schema_mvp::USAGE_CLASS_REVIT_VERSIONS`: `IfcMember` `PURLIN`,
+/// as Revit 2026's export of `rst_basic`'s own 2026 save writes its 102.
+pub static PURLIN_MEMBER: Mapping = Mapping {
+    revit_class: "StructuralFraming",
+    ifc_type: "IFCMEMBER",
+    predefined_type: Some("PURLIN"),
+};
+
 /// [`lookup`] for an element whose record names its own class
 /// (`record_class`) and, for a framing instance, its structural usage:
 /// a floor of the Structural Foundations category is a slab
@@ -630,7 +695,8 @@ pub static HORIZONTAL_BRACING_BRACE: Mapping = Mapping {
 /// ([`FOUNDATION_STRIP_FOOTING`]); a record that names no class keeps the
 /// category's footing; a framing instance whose
 /// usage is [`HORIZONTAL_BRACING_USAGE`] is a member
-/// ([`HORIZONTAL_BRACING_MEMBER`]), where every other stays a beam.
+/// ([`HORIZONTAL_BRACING_MEMBER`]), and so is one whose usage is
+/// [`BRACE_USAGE`] ([`BRACE_MEMBER`]), where every other stays a beam.
 pub fn lookup_for_record(
     revit_class: &str,
     record_class: Option<&str>,
@@ -645,6 +711,9 @@ pub fn lookup_for_record(
     }
     if revit_class == "StructuralFraming" && structural_usage == Some(HORIZONTAL_BRACING_USAGE) {
         return Some(&HORIZONTAL_BRACING_MEMBER);
+    }
+    if revit_class == "StructuralFraming" && structural_usage == Some(BRACE_USAGE) {
+        return Some(&BRACE_MEMBER);
     }
     lookup(revit_class)
 }

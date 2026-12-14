@@ -471,9 +471,12 @@ pub const TYPE_PARAMETER_FIELD_PREFIX: &str = "m_type_parameter:";
 /// models cut them so and rvt-open's roofs have Revit's underside over the
 /// walls' plans, and 2026 and 2027, whose saves of Autodesk's `rac_basic`
 /// sample hold 13 walls under its sloped roof whose cut bodies match their
-/// 2025 save's. 2024 is not taken: no Revit 2024 export with walls under a
-/// sloped roof is measured, and 2025's walls are not compared with 2024's.
-pub const SLOPED_ROOF_WALL_TOP_REVIT_VERSIONS: &[u32] = &[2025, 2026, 2027];
+/// 2025 save's, and 2024: Revit 2024's own exports cut the walls under a
+/// sloped roof so, on `rac_basic`'s 2024 save (12 walls cut here, 6 of them
+/// from more than 1 m2 over Revit's body to within it, one 1.9 m2 under) and
+/// on the BIM4LCA housing models at building permit, whose shed roofs are
+/// drawn from their saved graphics (`cut_wall_tops_under_meshed_roofs`).
+pub const SLOPED_ROOF_WALL_TOP_REVIT_VERSIONS: &[u32] = &[2024, 2025, 2026, 2027];
 
 /// Field marking a roof on one of [`SLOPED_ROOF_WALL_TOP_REVIT_VERSIONS`].
 pub const ROOF_CUTS_WALL_TOPS_FIELD: &str = "m_roof_cuts_wall_tops";
@@ -1031,8 +1034,10 @@ pub const BEAM_ROTATION_FIELD: &str = "m_beam_cross_section_rotation";
 /// Field holding a framing instance's structural usage: the `m_structUsage` of
 /// its `FamilyInstance` in its native record (`InsertableInst`, a 4-byte
 /// integer). Which value is which usage is read from files, not from the
-/// API's enumeration: [`crate::ifc::category_map::HORIZONTAL_BRACING_USAGE`] is the one
-/// observed.
+/// API's enumeration: [`crate::ifc::category_map::HORIZONTAL_BRACING_USAGE`] and
+/// [`crate::ifc::category_map::BRACE_USAGE`] are the values observed to move a class,
+/// and [`crate::ifc::category_map::JOIST_USAGE`] and
+/// [`crate::ifc::category_map::PURLIN_USAGE`] on [`USAGE_CLASS_REVIT_VERSIONS`].
 pub const STRUCT_USAGE_FIELD: &str = "m_struct_usage";
 
 /// Releases on which a horizontal bracing's type object is written with the
@@ -1044,6 +1049,19 @@ pub const BRACE_TYPE_REVIT_VERSIONS: &[u32] = &[2027];
 
 /// Field marking a horizontal bracing on one of [`BRACE_TYPE_REVIT_VERSIONS`].
 pub const BRACE_TYPE_FIELD: &str = "m_brace_type";
+
+/// The releases on which a framing instance's stored usage
+/// ([`STRUCT_USAGE_FIELD`]) gives its class: Revit 2026's IFC4 export of
+/// `rst_basic`'s own 2026 save writes each of its 198 framing instances with
+/// usage 4 as `IfcBeam` `JOIST` and each of its 102 with usage 5 as
+/// `IfcMember` `PURLIN`, by Tag, and on their types. Revit 2024 cannot open a
+/// 2026 save, so a 2026 exporter's is the only export such a save has; Revit
+/// 2024's exports of earlier saves write them `BEAM`. No export of a 2025 or
+/// 2027 save's framing is measured, so neither release is taken.
+pub const USAGE_CLASS_REVIT_VERSIONS: &[u32] = &[2026];
+
+/// Field marking a framing instance on one of [`USAGE_CLASS_REVIT_VERSIONS`].
+pub const USAGE_CLASS_RELEASE_FIELD: &str = "m_usage_class_release";
 
 /// Fields holding the first end of a beam's location line, model feet
 pub const BEAM_AXIS_START_FIELDS: [&str; 3] = [

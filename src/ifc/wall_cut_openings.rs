@@ -19,9 +19,13 @@
 //!   across the door's wall;
 //! - a curtain wall (`WallEmbedWallGStep`): its box along the wall and up,
 //!   and across the wall the wall's thickness and half a foot beyond each
-//!   face, written only where nothing trims it: Revit cuts the opening back
-//!   where the curtain wall reaches the wall's end or another wall lies
-//!   beside its box, by amounts nothing read gives.
+//!   face. Revit cuts the opening back where the curtain wall reaches the
+//!   wall's end or another wall lies beside its box, by amounts nothing read
+//!   gives; there the box is clipped to the wall's body along the wall, so
+//!   the wall still loses the curtain wall's region, and the opening says so
+//!   (`OpeningSource`). Where the copies of the curtain wall's record give
+//!   different boxes, the box is the current partition's copy (as other
+//!   records whose copies disagree are read), and the opening says that too.
 //!
 //! Every step that is not written is counted with its reason.
 
@@ -63,6 +67,31 @@ const HEIGHT_TOLERANCE_FEET: f64 = 0.05;
 /// them to agree, feet.
 const COPY_TOLERANCE_FEET: f64 = 0.01;
 
+/// The property of a curtain wall's opening, in an `RvtElementRecordGeometry`
+/// set of its own, saying where its box came from when it is not the record's
+/// one agreed box written whole.
+pub(super) const OPENING_SOURCE_PROPERTY: &str = "OpeningSource";
+/// `OpeningSource`: the curtain wall's box comes within half a foot of the
+/// wall's end, where Revit cuts the opening back by amounts nothing read gives;
+/// it is clipped to the wall's body along the wall.
+pub(super) const CURTAIN_CLIPPED_AT_WALL_END: &str =
+    "curtain_wall_opening_clipped_to_wall_body_at_wall_end";
+/// `OpeningSource`: another wall's box touches the opening, where Revit cuts it
+/// back by amounts nothing read gives; it is clipped to the wall's body along
+/// the wall (an opening voids only the wall that holds it).
+pub(super) const CURTAIN_CLIPPED_BESIDE_WALL: &str =
+    "curtain_wall_opening_clipped_to_wall_body_beside_another_wall";
+/// `OpeningSource`: the curtain wall's box rises above its wall's top or
+/// falls below its base (a curtain wall over several storeys, embedded in a
+/// wall of one), where Revit's export stops the opening at the wall's top and
+/// base; it is clipped to the wall's height.
+pub(super) const CURTAIN_CLIPPED_TO_WALL_HEIGHT: &str =
+    "curtain_wall_opening_clipped_to_wall_height";
+/// `OpeningSource`: the copies of the curtain wall's record give different
+/// boxes, and the box is the current partition's copy
+/// (`native_wall_cuts::current_frame_boxes`).
+pub(super) const CURTAIN_CURRENT_COPY: &str = "curtain_wall_box_from_current_record_copy";
+
 /// Why a step of a wall's record writes no opening, as the diagnostics
 /// count it (`exported.wall_cut_openings_left_out`).
 pub(super) mod reason {
@@ -70,8 +99,7 @@ pub(super) mod reason {
     pub const RECTANGLE_NOT_IN_WALL: &str = "rectangular_opening_not_in_wall";
     pub const CURTAIN_BOX_NOT_READ: &str = "curtain_wall_box_not_read";
     pub const CURTAIN_NOT_IN_WALL: &str = "curtain_wall_not_in_wall";
-    pub const CURTAIN_AT_WALL_END: &str = "curtain_wall_within_half_foot_of_wall_end";
-    pub const CURTAIN_BESIDE_WALL: &str = "curtain_wall_box_beside_another_wall";
+    pub const CURTAIN_COVERS_WALL: &str = "curtain_wall_box_covers_whole_wall";
     pub const CABINET_SOLID_NOT_READ: &str = "cabinet_cut_solid_not_read";
     pub const CABINET_NOT_IN_WALL: &str = "cabinet_not_reaching_wall";
     pub const DOOR_FLAG_NOT_READ: &str = "door_cut_flag_not_read";
@@ -313,6 +341,9 @@ struct Cut {
     /// there is the thickness of the wall the door stands in and this
     /// outline is not always that to the scorer's tolerance.
     quantities: bool,
+    /// Where the box came from when it is not the cutter's own written whole
+    /// ([`OPENING_SOURCE_PROPERTY`]).
+    source: Option<&'static str>,
 }
 
 fn overlap(a: [f64; 2], b: [f64; 2]) -> f64 {
@@ -333,6 +364,7 @@ fn rect_cut(host: &Host, rectangle: &[f64; 6]) -> Result<Cut, &'static str> {
         return Err(reason::RECTANGLE_NOT_IN_WALL);
     }
     Ok(Cut {
+        source: None,
         along,
         left: host.band,
         up,
@@ -352,6 +384,7 @@ fn cabinet_cut(host: &Host, world: &[f64; 6], cabinet: usize) -> Result<Cut, &'s
     }
     let recess = left[1] - left[0] < host.band[1] - host.band[0] - 1e-6;
     Ok(Cut {
+        source: None,
         along,
         left,
         up,
@@ -362,9 +395,14 @@ fn cabinet_cut(host: &Host, world: &[f64; 6], cabinet: usize) -> Result<Cut, &'s
 }
 
 /// A curtain wall embedded in the wall: its box along the wall and up, and
-/// across the wall the wall's band and half a foot more on each side, where
-/// the box lies at least half a foot inside the wall's body at both ends and
-/// no other wall's box touches the opening.
+/// across the wall the wall's band and half a foot more on each side. Where
+/// the box comes within half a foot of the wall's body at an end, or another
+/// wall's box touches the opening, Revit cuts the opening back by amounts
+/// nothing read gives: the box is clipped to the wall's body along the wall
+/// and the opening says why ([`CURTAIN_CLIPPED_AT_WALL_END`],
+/// [`CURTAIN_CLIPPED_BESIDE_WALL`]). The reasons
+/// `curtain_wall_within_half_foot_of_wall_end` and
+/// `curtain_wall_box_beside_another_wall` are counted no more.
 fn curtain_cut(
     host: &Host,
     world: &[f64; 6],
@@ -375,20 +413,49 @@ fn curtain_cut(
     if overlap(left, host.band) <= 0.0 {
         return Err(reason::CURTAIN_NOT_IN_WALL);
     }
-    if along[0] < host.along[0] + CURTAIN_INSET_FEET
-        || along[1] > host.along[1] - CURTAIN_INSET_FEET
-    {
-        return Err(reason::CURTAIN_AT_WALL_END);
-    }
+    let at_end = along[0] < host.along[0] + CURTAIN_INSET_FEET
+        || along[1] > host.along[1] - CURTAIN_INSET_FEET;
     let left = [
         host.band[0] - CURTAIN_OVERRUN_FEET,
         host.band[1] + CURTAIN_OVERRUN_FEET,
     ];
     let opening = host.world_box(along, left, up);
-    if others.iter().any(|other| boxes_touch(&opening, other)) {
-        return Err(reason::CURTAIN_BESIDE_WALL);
+    let beside = others.iter().any(|other| boxes_touch(&opening, other));
+    let (along, source) = if at_end || beside {
+        (
+            [along[0].max(host.along[0]), along[1].min(host.along[1])],
+            Some(if at_end {
+                CURTAIN_CLIPPED_AT_WALL_END
+            } else {
+                CURTAIN_CLIPPED_BESIDE_WALL
+            }),
+        )
+    } else {
+        (along, None)
+    };
+    let tall = up[0] < -HEIGHT_TOLERANCE_FEET || up[1] > host.height + HEIGHT_TOLERANCE_FEET;
+    let (up, source) = if tall {
+        (
+            [up[0].max(0.0), up[1].min(host.height)],
+            source.or(Some(CURTAIN_CLIPPED_TO_WALL_HEIGHT)),
+        )
+    } else {
+        (up, source)
+    };
+    // A wall wholly inside the curtain wall's box, once clipped, would lose
+    // all of its body; Revit's export leaves such a wall whole (the one
+    // measured: a wall of the MEP samples behind a curtain wall over several
+    // storeys and past both its ends).
+    if source.is_some()
+        && along[0] <= host.along[0] + CURTAIN_INSET_FEET
+        && along[1] >= host.along[1] - CURTAIN_INSET_FEET
+        && up[0] <= HEIGHT_TOLERANCE_FEET
+        && up[1] >= host.height - HEIGHT_TOLERANCE_FEET
+    {
+        return Err(reason::CURTAIN_COVERS_WALL);
     }
     Ok(Cut {
+        source,
         along,
         left,
         up,
@@ -532,6 +599,7 @@ fn door_cut(
         return Err(reason::DOOR_NOT_IN_WALL);
     }
     Ok(Cut {
+        source: None,
         along,
         left,
         up,
@@ -669,6 +737,13 @@ pub(super) fn attach_wall_cut_openings(
     } else {
         native_wall_cuts::frame_boxes(rf, &framed)
     };
+    // where a curtain wall's copies disagree, the current partition's copy.
+    let disagreeing: BTreeSet<u64> = frames
+        .iter()
+        .filter(|(_, copies)| agreed_box(copies).is_none())
+        .map(|(id, _)| *id)
+        .collect();
+    let current = native_wall_cuts::current_frame_boxes(rf, &disagreeing);
     let rectangles = native_wall_cuts::rect_opening_boxes(rf, &rects).unwrap_or_default();
     let boxes = native_wall_cuts::instance_cut_boxes(rf, &placed).unwrap_or_default();
     let global_ids = crate::revit_global_ids::revit_global_ids(rf).unwrap_or_default();
@@ -727,7 +802,15 @@ pub(super) fn attach_wall_cut_openings(
                     Some(curtain) => match frames.get(&step.cutter) {
                         Some(copies) => match agreed_box(copies) {
                             Some(world) => curtain_cut(host, &world, *curtain, &near),
-                            None => Err(reason::CURTAIN_COPIES),
+                            None => match current.get(&step.cutter).and_then(|c| agreed_box(c)) {
+                                Some(world) => {
+                                    curtain_cut(host, &world, *curtain, &near).map(|cut| Cut {
+                                        source: cut.source.or(Some(CURTAIN_CURRENT_COPY)),
+                                        ..cut
+                                    })
+                                }
+                                None => Err(reason::CURTAIN_COPIES),
+                            },
                         },
                         None => Err(reason::CURTAIN_BOX_NOT_READ),
                     },
@@ -844,6 +927,7 @@ pub(super) fn attach_wall_cut_openings(
                 thickness_feet: extents[1],
                 recess: cut.recess,
                 quantities: cut.quantities,
+                source: cut.source.map(str::to_string),
             });
         }
     }
