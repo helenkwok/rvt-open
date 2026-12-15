@@ -10,7 +10,7 @@ rvt-open is a clean-room toolkit for Autodesk Revit project, family and template
 
 | Task | How |
 |---|---|
-| Read Revit 2008 to 2027 files | Opens every release from 2008 to 2027 and reports its release, worksharing state, previews and embedded schema; elements are decoded from 2010 on. Support per release is in [Support](#support). |
+| Read Revit 2008 to 2027 files | Opens every release from 2008 to 2027 and reports its release, worksharing state, previews and embedded schema; elements are decoded from 2008 on, experimentally before 2015. Support per release is in [Support](#support). |
 | Export IFCX first | IFCX (buildingSMART IFC5 alpha, following the published `ifcx.tsp`), plus IFC4, ThatOpen Fragments (`.frag`), OpenUSD (`.usda`, `.usdc`), glTF 2.0 binary, plan SVG and CSV schedules, from one command. |
 | Get real geometry and materials | Family geometry from the family documents embedded in a project; saved meshes for doors, windows and other elements where the file stores them; saved materials and their colours in every format; material images where the format holds them, and beside the `.frag` where it does not ([`docs/frag-textures.md`](docs/frag-textures.md)). |
 | Convert in the browser | The `rvt-wasm` package reads a file inside the page and converts it; errors are readable messages, not `unreachable`. |
@@ -85,8 +85,7 @@ Support depends on the Revit release, the file type and the feature. [`docs/supp
 |---|---|---|
 | 2023 to 2027 | yes | typed elements with their saved parameters, storeys, rooms, hosts, family and type names, layer sets and materials; geometry decoded where the file's bytes allow, the element's bounding box elsewhere |
 | 2015 to 2022 | yes | typed elements, storeys, hosts and materials; geometry as above |
-| 2010 to 2014 | yes | experimental typed elements |
-| 2008 to 2009 | yes | opens and reports its release |
+| 2008 to 2014 | yes, on local files only | experimental typed elements, outside the 1.0 range (2015 to 2027); 2008 to 2010 checked only for consistency within each file |
 | Families (`.rfa`) | yes | family metadata, previews, types and parameters, embedded family geometry |
 | Templates (`.rte`, `.rft`) | same container code | not measured |
 
