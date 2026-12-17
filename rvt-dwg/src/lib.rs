@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 pub use read::{read_bytes, read_file};
 
 /// The engine that reads and writes DWG and DXF, as it appears in `report.json`.
-pub const ENGINE: &str = "acadrust 0.6.8";
+pub const ENGINE: &str = "acadrust 0.6.9";
 
 /// Size and work limits for one drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

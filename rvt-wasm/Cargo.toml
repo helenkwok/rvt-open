@@ -70,4 +70,4 @@ wasm-opt = false
 # backend (`wasm_js`, crypto.getRandomValues) for wasm32 only; the 64-bit
 # build turns it on here.
 [target.'cfg(target_arch = "wasm64")'.dependencies]
-getrandom = { version = "=0.4.3", default-features = false, features = ["wasm_js"] }
+getrandom = { version = "=0.4.4", default-features = false, features = ["wasm_js"] }
