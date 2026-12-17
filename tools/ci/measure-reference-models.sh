@@ -100,6 +100,8 @@ mkdir -p "$OUT"
 # A run's own list of the named scorers that failed (see `score`), never an earlier run's.
 FAILURES="$OUT/scorer-failures.txt"
 rm -f "$FAILURES"
+# Likewise the families this run could not fetch (filled below from FAMILY_DIR).
+rm -f "$OUT/not-fetched.txt"
 
 # model name | .rvt | Revit's export ("-" when there is none)
 MODELS_LIST="
@@ -723,6 +725,11 @@ while IFS='|' read -r name rvt ref; do
 $rank|measure_model|$name|$rvt|$ref"
 done <<< "$MODELS_LIST"
 if [ -d "${FAMILY_DIR:-}" ]; then
+  # The families the fetch could not get (tools/fetch-public-families.sh), as
+  # model names, so this side's output says they were not measured.
+  if [ -f "$FAMILY_DIR/not-fetched.txt" ]; then
+    sed 's/\.rfa$//; s/^/family-/' "$FAMILY_DIR/not-fetched.txt" >> "$OUT/not-fetched.txt"
+  fi
   for family in "$FAMILY_DIR"/*.rfa; do
     [ -f "$family" ] || continue
     items="$items
