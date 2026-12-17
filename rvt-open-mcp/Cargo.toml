@@ -39,7 +39,7 @@ rmcp = { version = "=3.12.1", features = ["server", "macros", "schemars"] }
 # Pinned with rmcp: the published 3.12.1 crates match the rmcp-v3.12.1 and
 # rmcp-macros-v3.12.1 tags of modelcontextprotocol/rust-sdk (commit f68d9017),
 # source for source.
-rmcp-macros = "=3.12.1"
+rmcp-macros = "=3.13.0"
 # The tool schemas rmcp publishes come from this crate's derive.
 schemars = "1"
 serde = { version = "1", features = ["derive"] }
