@@ -3153,6 +3153,11 @@ pub(super) fn reference_set_kinds(
         .iter()
         .filter(|set| set.applies_to(ifc_type, predefined_type))
         .filter(|set| CONFIRMED_REFERENCE_SETS.contains(&set.name))
+        // Revit's exports write a footing's Reference only on wall
+        // foundations. Before 2024 every foundation is written as a footing,
+        // where on the one such save an export holds (`rst_advanced` 2019,
+        // upgraded by Revit 2024 and 2026) Revit writes slabs.
+        .filter(|set| set.name != "Pset_FootingCommon" || predefined_type == Some("STRIP_FOOTING"))
         .filter_map(|set| Some((set.name, set.property_kind("Reference")?)))
         .collect()
 }
@@ -3168,6 +3173,11 @@ pub(super) fn reference_set_kinds(
 /// container ramp's body moves to ([`super::ramp_flights`]): Revit's exports
 /// give each such flight its ramp type's name there, on all 22 flights of the
 /// twelve BIM4LCA models and Snowdon Towers Architectural.
+/// `Pset_FootingCommon` joins for wall foundations (`STRIP_FOOTING`): Revit's
+/// IFC4 exports write their type's name there on every footing they hold, all
+/// wall foundations, and rvt-open's value is Revit's on each by Tag:
+/// `rst_basic`'s 4 in Revit 24.3's and 26.5's exports of its 2024 save and
+/// 26.5's of its 2026 save, and Snowdon Towers Structural's 9 in 26.5's.
 const CONFIRMED_REFERENCE_SETS: &[&str] = &[
     "Pset_AirTerminalTypeCommon",
     "Pset_BeamCommon",
@@ -3181,6 +3191,7 @@ const CONFIRMED_REFERENCE_SETS: &[&str] = &[
     "Pset_ElectricApplianceTypeCommon",
     "Pset_EnvironmentalImpactIndicators",
     "Pset_FireSuppressionTerminalTypeCommon",
+    "Pset_FootingCommon",
     "Pset_FurnitureTypeCommon",
     "Pset_LightFixtureTypeCommon",
     "Pset_MemberCommon",
