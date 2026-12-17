@@ -107,6 +107,7 @@ real      georeference
 real      sun_settings
 real      export_as_2018_2023
 real      schema_objects
+real      old_save_foundations_and_storeys corpus=autodesk-samples
 real      streamed_partition
 real      ifc_export_overrides
 real      ifc_roundtrip

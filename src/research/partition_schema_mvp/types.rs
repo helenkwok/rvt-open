@@ -1643,3 +1643,85 @@ pub(super) fn attach_wall_type_functions<'a>(
         }
     }
 }
+
+/// Give each wall foundation of a save whose element records name no class
+/// (2015 to 2023) its native record's class, `ContFooting`
+/// ([`NATIVE_RECORD_CLASS_FIELD`]), so the export writes it as it writes a
+/// 2024 to 2027 one: an `IfcFooting` `STRIP_FOOTING`, as Revit 2021's own
+/// export writes a wall foundation. A family instance of the category
+/// (`FamilyInstance`) is left unclassed and stays an `IfcFooting`, as Revit
+/// 2015's own export writes one, so these saves do not take 2024's
+/// `IfcSlab` `BASESLAB`. An element whose copies disagree is left as it was.
+pub(super) fn attach_native_foundation_classes(
+    rf: &mut RevitFile,
+    revit_version: u32,
+    products: &mut [DecodedElement],
+    slabs: &mut [DecodedElement],
+) {
+    if revit_version >= 2024 {
+        return;
+    }
+    let unclassed = |element: &DecodedElement| {
+        element.class == "StructuralFoundation"
+            && !element
+                .fields
+                .iter()
+                .any(|(name, _)| name == REVIT_CLASS_FIELD)
+    };
+    let wanted: BTreeSet<u64> = products
+        .iter()
+        .chain(slabs.iter())
+        .filter(|element| unclassed(element))
+        .filter_map(|element| element.id.map(u64::from))
+        .collect();
+    if wanted.is_empty() {
+        return;
+    }
+    // Only the record's class is read, so no record's graph is decoded.
+    let options = crate::native_document::Options {
+        selected_ids: wanted.clone(),
+        releases: crate::native_document::NATIVE_RELEASES,
+        graph_classes: Some(BTreeSet::new()),
+        ..crate::native_document::Options::default()
+    };
+    let mut classes: BTreeMap<u64, Option<String>> = BTreeMap::new();
+    let read = crate::native_document::extract_graphs(rf, &options, |record| {
+        let id = record.identity.element_id;
+        if !wanted.contains(&id) {
+            return Ok(());
+        }
+        let class = record
+            .class_name
+            .filter(|class| matches!(class.as_str(), "ContFooting" | "FamilyInstance"));
+        classes
+            .entry(id)
+            .and_modify(|seen| {
+                if *seen != class {
+                    *seen = None;
+                }
+            })
+            .or_insert(class);
+        Ok(())
+    });
+    if read.is_err() {
+        return;
+    }
+    for element in products.iter_mut().chain(slabs.iter_mut()) {
+        if !unclassed(element) {
+            continue;
+        }
+        let Some(Some(class)) = element.id.and_then(|id| classes.get(&u64::from(id))) else {
+            continue;
+        };
+        // Only a wall foundation is classed: Revit 2015's export writes a
+        // family instance of the category as an IfcFooting, and no 2015 to
+        // 2023 save re-exported by Revit 2024 or later shows it as a slab.
+        if class != "ContFooting" {
+            continue;
+        }
+        element.fields.push((
+            NATIVE_RECORD_CLASS_FIELD.into(),
+            InstanceField::String(class.clone()),
+        ));
+    }
+}

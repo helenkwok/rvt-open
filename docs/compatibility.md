@@ -148,7 +148,7 @@ Column definitions:
 | Column | IfcColumn (COLUMN) | yes | no helper | yes | no helper | n/a |
 | StructuralColumn | IfcColumn (COLUMN) | yes | no helper | yes | no helper | n/a |
 | StructuralFraming | IfcBeam (BEAM); in the production export (`rvt-ifc`), of stored usage 8 or 12, IfcMember (12 with BRACE), and on a Revit 2026 save, of usage 4 JOIST and of usage 5 IfcMember PURLIN: `build_ifc_model` maps by class alone | yes | no helper | yes | no helper | n/a |
-| StructuralFoundation | IfcFooting; a floor of the category is `IfcSlab` (`BASESLAB`), and on saves of 2024 to 2027 so is a family instance of it, and a wall foundation is `IfcFooting` `STRIP_FOOTING` | yes | no helper | yes | no helper | n/a |
+| StructuralFoundation | IfcFooting; a floor of the category is `IfcSlab` (`BASESLAB`), and on saves of 2024 to 2027 so is a family instance of it, and a wall foundation is `IfcFooting` `STRIP_FOOTING`; on saves of 2015 to 2023 a wall foundation is `IfcFooting` `STRIP_FOOTING` too, from its native record, and a family instance stays `IfcFooting`, as Revit 2015's export writes it | yes | no helper | yes | no helper | n/a |
 | Rebar | IfcReinforcingBar | yes | no helper | yes | no helper | n/a |
 | Room | IfcSpace (SPACE) | yes | no helper | n/a | no helper | n/a |
 | Area | IfcSpace | yes | no helper | n/a | no helper | n/a |

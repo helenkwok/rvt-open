@@ -265,6 +265,8 @@ mod native_phases;
 mod near_circle_sketch;
 #[path = "../nested_instance_sizes.rs"]
 mod nested_instance_sizes;
+#[path = "../old_save_foundations_and_storeys.rs"]
+mod old_save_foundations_and_storeys;
 #[path = "../parameter_diagnostics.rs"]
 mod parameter_diagnostics;
 #[path = "../partition_record_chain.rs"]

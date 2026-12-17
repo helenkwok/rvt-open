@@ -95,6 +95,11 @@ pub const CLASS_TAG_FIELD: &str = "m_class_tag";
 /// Field carrying the name of that class in the file's own schema.
 pub const REVIT_CLASS_FIELD: &str = "m_revit_class";
 
+/// Field carrying a wall foundation's class from its native record
+/// (`ContFooting`), on a save of 2015 to 2023 whose element records name no
+/// class; read only where [`REVIT_CLASS_FIELD`] is absent.
+pub const NATIVE_RECORD_CLASS_FIELD: &str = "m_native_record_class";
+
 /// Fields holding the three axes of a curtain mullion or panel turned or
 /// tilted off the model's axes, from its transform: X, then Y,
 /// then Z, each as model x, y and z.
