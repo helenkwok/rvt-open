@@ -555,17 +555,18 @@ pub fn lookup(revit_class: &str) -> Option<&'static Mapping> {
 /// as `IfcSlab` with `BASESLAB` and not as `IfcFooting`. Autodesk's
 /// exporter source (revit-ifc, CLEANROOM.md source 5, cited and not quoted)
 /// sends every `Floor` to `FloorExporter` whatever its category in
-/// `Exporter.cs`, and only a `WallFoundation` to `FootingExporter`; the class
-/// then comes from the class table, whose default maps Floors to `IfcSlab` and
-/// the Structural Foundations category to `IfcSlab` `BASESLAB`. A reporter's
+/// `Exporter.cs`, and only a `WallFoundation` to `FootingExporter`; any other
+/// element's class comes from Revit's export class table, which is not in that
+/// source, and the exports read write Floors as `IfcSlab` and the Structural
+/// Foundations category as `IfcSlab` `BASESLAB`. A reporter's
 /// Revit 2027 structural model, read with its Revit export (counts only),
 /// has 59 such floors that Revit writes as `IfcSlab`, with `BASESLAB` on the
 /// four types of them and none on the occurrences, which is what rvt-open's
 /// 2027 rule for slabs gives ([`predefined_type_left_out`]). No model with a
 /// Revit export that Measure holds has a foundation of any kind.
 ///
-/// A family instance of the category takes the same mapping: the exporter's
-/// source gives it its class from that table too, and Revit 2024's IFC4
+/// A family instance of the category takes the same mapping: it takes its
+/// class from that table too, and Revit 2024's IFC4
 /// exports of Autodesk's `rst_basic` and Snowdon Towers Structural samples
 /// write every one of their piles, round foundations and pile caps as
 /// `IfcSlab` `BASESLAB`. No isolated pad footing is in them.
@@ -647,6 +648,43 @@ pub static BRACE_MEMBER: Mapping = Mapping {
     revit_class: "StructuralFraming",
     ifc_type: "IFCMEMBER",
     predefined_type: Some("BRACE"),
+};
+
+/// The structural usage a framing instance's record stores for the joists
+/// Revit 2026's IFC4 export writes as `IfcBeam` `JOIST`: by Tag, the 198
+/// framing instances of `rst_basic`'s own 2026 save with usage 4 are exactly
+/// that export's 198 `JOIST`, on occurrence and type. Revit 2024's exports of
+/// `rst_basic`'s 2024 save and of `rst_advanced`'s 2019 save write their
+/// usage-4 framing as `BEAM`, so the class follows the usage only on the
+/// releases of `partition_schema_mvp::USAGE_CLASS_REVIT_VERSIONS`, the ones a
+/// Revit 2024 export cannot exist for.
+pub const JOIST_USAGE: u64 = 4;
+
+/// A framing instance with [`JOIST_USAGE`] on a save of
+/// `partition_schema_mvp::USAGE_CLASS_REVIT_VERSIONS`: `IfcBeam` `JOIST`, as
+/// Revit 2026's export of `rst_basic`'s own 2026 save writes its 198.
+pub static JOIST_BEAM: Mapping = Mapping {
+    revit_class: "StructuralFraming",
+    ifc_type: "IFCBEAM",
+    predefined_type: Some("JOIST"),
+};
+
+/// The structural usage a framing instance's record stores for the purlins
+/// Revit 2026's IFC4 export writes as `IfcMember` `PURLIN`: by Tag, the 102
+/// framing instances of `rst_basic`'s own 2026 save with usage 5 are exactly
+/// that export's 102 `PURLIN` members, on occurrence and type. Revit 2024's
+/// export of `rst_basic`'s 2024 save writes them `IfcBeam` `BEAM`, so the
+/// class follows the usage only on the releases of
+/// `partition_schema_mvp::USAGE_CLASS_REVIT_VERSIONS`.
+pub const PURLIN_USAGE: u64 = 5;
+
+/// A framing instance with [`PURLIN_USAGE`] on a save of
+/// `partition_schema_mvp::USAGE_CLASS_REVIT_VERSIONS`: `IfcMember` `PURLIN`,
+/// as Revit 2026's export of `rst_basic`'s own 2026 save writes its 102.
+pub static PURLIN_MEMBER: Mapping = Mapping {
+    revit_class: "StructuralFraming",
+    ifc_type: "IFCMEMBER",
+    predefined_type: Some("PURLIN"),
 };
 
 /// [`lookup`] for an element whose record names its own class
@@ -1769,16 +1807,26 @@ pub fn predefined_type_left_out(ifc_type: &str, revit_version: Option<u32>) -> b
 /// a winder run, which the exporter names `WINDER`, would be `NOTDEFINED` too:
 /// the step is taken only for a type all of whose flights are runs whose native
 /// graph holds a sketched run cell (`native_stairs::SKETCHED_RUN_CELL`,
-/// `IfcModel::sketched_runs`), the style the exporter leaves `NOTDEFINED`. Stair
-/// types are not taken: the `NOTDEFINED` stair types include floors and ladders
-/// written as `IfcStair`, and the exporter path that types those, and whether it
-/// hands over `NOTDEFINED`, is not read. An exporter build older than 27.3
+/// `IfcModel::sketched_runs`), the style the exporter leaves `NOTDEFINED`. A
+/// stair type is taken only where every stair it types has no run
+/// `StairsExporter.GetValidatedStairType` counts as a flight
+/// (`IfcModel::stairs_without_flights`): it counts a sketched run as a flight
+/// only where its path is one segment, so a stair all of whose runs are
+/// sketched on paths of several segments falls through to `NOTDEFINED`,
+/// whatever its landings, and `StairsExporter` hands that to the same
+/// `IFCExportInfoPair` step. The path is the run's
+/// `StairsSketchedRunCell.m_oPathSegments`, the centre line of the run's body:
+/// on the BIM4LCA timber office's two such runs it sits half the run's width
+/// inside three sides of Revit's own flight body, whose stairs Revit 24.0.5
+/// writes `NOTDEFINED`. Floors and ladders written as `IfcStair` have no runs and
+/// are never taken. No Revit 2027 export of a stair with a sketched run is
+/// held. An exporter build older than 27.3
 /// writes `NOTDEFINED` on a 2027 save, and the file does not say which exporter
 /// read it. A 2027 save can only be exported by Revit 2027 or later.
 pub const UNNAMED_FLIGHT_TYPE_USERDEFINED_FROM: u32 = 2027;
 
 /// The type entities [`UNNAMED_FLIGHT_TYPE_USERDEFINED_FROM`] applies to.
-pub const UNNAMED_TYPE_USERDEFINED_CLASSES: [&str; 1] = ["IFCSTAIRFLIGHTTYPE"];
+pub const UNNAMED_TYPE_USERDEFINED_CLASSES: [&str; 2] = ["IFCSTAIRFLIGHTTYPE", "IFCSTAIRTYPE"];
 
 /// Whether a `type_entity` that rvt-open would write `NOTDEFINED` in a file
 /// Revit `revit_version` saved is written `USERDEFINED`, with `NOTDEFINED` as

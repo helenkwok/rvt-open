@@ -648,6 +648,8 @@ impl IfcxGraph {
             grids: de::<Option<_>>(from_meta("grids")).unwrap_or_default(),
             // A file written before the runs were recorded has none.
             sketched_runs: de::<Option<_>>(from_meta("sketched_runs")).unwrap_or_default(),
+            stairs_without_flights: de::<Option<_>>(from_meta("stairs_without_flights"))
+                .unwrap_or_default(),
             ..IfcModel::default()
         };
         model.global_ids.document = de(from_meta("global_ids_document"));
@@ -1713,6 +1715,9 @@ impl Builder {
         }
         if !model.sketched_runs.is_empty() {
             project_model["sketched_runs"] = json!(model.sketched_runs);
+        }
+        if !model.stairs_without_flights.is_empty() {
+            project_model["stairs_without_flights"] = json!(model.stairs_without_flights);
         }
         if let Some(ns) = &model.global_ids.guid_namespace {
             project_model["global_ids_guid_namespace"] = json!(ns);

@@ -14,7 +14,11 @@
 # does not fail the run (the full 33.7 MB Core Interior came back at
 # 32,763,719 bytes once); a file that still differs
 # is a real mismatch. Files already present with the right hash are left
-# alone.
+# alone. For a file on GitHub's LFS media host, every second attempt takes the
+# LFS batch API's download link instead, which another host serves, for the
+# same object by its sha256 and size, so a spell of 404s from the media host
+# for a file it serves again minutes later does not fail the run. The hash
+# check is the same for either route.
 #
 # Local-only artifacts (no licence, `redistributable: false`) are listed with
 # their source and hash so you can obtain them yourself; they are never
@@ -30,13 +34,45 @@ TARGET_DIR="${1:-_project_corpus/Revit}"
 REGISTRY="$(dirname "$0")/../research/witness-registry.json"
 mkdir -p "$TARGET_DIR"
 
-python3 - "$REGISTRY" "$TARGET_DIR" <<'PY'
+python3 -u - "$REGISTRY" "$TARGET_DIR" <<'PY'
 import hashlib, http.client, json, os, sys, time, urllib.parse, urllib.request
 
 registry, target = sys.argv[1], sys.argv[2]
 artifacts = json.load(open(registry))["artifacts"]
 failed = 0
 ATTEMPTS = 3
+
+def lfs_batch_link(url, a):
+    # media.githubusercontent.com/media/<owner>/<repo>/<ref>/<path> is an LFS
+    # object; the batch API names it by sha256 and size alone.
+    parts = urllib.parse.urlsplit(url)
+    segments = parts.path.split("/")
+    if parts.netloc != "media.githubusercontent.com" or len(segments) < 6 or segments[1] != "media":
+        return None
+    body = json.dumps({"operation": "download", "transfers": ["basic"],
+                       "objects": [{"oid": a["sha256"], "size": a["bytes"]}]}).encode()
+    request = urllib.request.Request(
+        f"https://github.com/{segments[2]}/{segments[3]}.git/info/lfs/objects/batch",
+        data=body, method="POST",
+        headers={"Accept": "application/vnd.git-lfs+json", "Content-Type": "application/vnd.git-lfs+json",
+                 "User-Agent": "rvt-open fetch-reference-models"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        reply = json.load(response)
+    # Any other shape falls back to the original URL.
+    objects = reply.get("objects") if isinstance(reply, dict) else None
+    if not isinstance(objects, list) or not objects or not isinstance(objects[0], dict):
+        return None
+    actions = objects[0].get("actions")
+    download = actions.get("download") if isinstance(actions, dict) else None
+    href = download.get("href") if isinstance(download, dict) else None
+    if not isinstance(href, str) or urllib.parse.urlsplit(href).scheme != "https" \
+            or not urllib.parse.urlsplit(href).netloc:
+        return None
+    header = download.get("header") or {}
+    if not isinstance(header, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in header.items()):
+        return None
+    return href, header
 
 def sha256(path):
     h = hashlib.sha256()
@@ -58,8 +94,19 @@ for a in artifacts:
         print(f"  [ok]         {name}")
         continue
     for attempt in range(1, ATTEMPTS + 1):
-        print(f"  [fetch]      {name} <- {url}" + (f" (attempt {attempt} of {ATTEMPTS})" if attempt > 1 else ""))
-        request = urllib.request.Request(url, headers={"User-Agent": "rvt-open fetch-reference-models"})
+        source, headers = url, {"User-Agent": "rvt-open fetch-reference-models"}
+        if attempt % 2 == 0:
+            try:
+                link = lfs_batch_link(url, a)
+            except (OSError, http.client.HTTPException, KeyError, IndexError, ValueError) as error:
+                print(f"  [error]      {name}: LFS batch API: {error}")
+                link = None
+            if link:
+                source = link[0]
+                headers.update(link[1])
+        shown = url if source == url else "the LFS batch API's download link"
+        print(f"  [fetch]      {name} <- {shown}" + (f" (attempt {attempt} of {ATTEMPTS})" if attempt > 1 else ""))
+        request = urllib.request.Request(source, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=120) as response, open(path, "wb") as out:
                 while chunk := response.read(1 << 20):

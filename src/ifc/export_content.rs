@@ -53,6 +53,10 @@ pub struct TypedProductionAppend {
     /// The ElementIds of the stair runs whose native graph holds a sketched
     /// run cell (`STAIR_RUN_SKETCHED_FIELD`).
     pub sketched_runs: std::collections::BTreeSet<u32>,
+    /// The ElementIds of the stairs with no run Revit's exporter counts as a
+    /// flight, whose type no export parameter sets
+    /// (`STAIR_WITHOUT_FLIGHTS_FIELD`).
+    pub stairs_without_flights: std::collections::BTreeSet<u32>,
     /// Named materials recovered from partition / typed Material rows.
     pub materials: Vec<MaterialInfo>,
     /// Production class histogram (Level / Floor / Material / …).
@@ -1159,6 +1163,16 @@ pub fn append_typed_production_elements(
             .any(|(name, _)| name == crate::partition_schema_mvp::STAIR_RUN_SKETCHED_FIELD);
         if let Some(id) = decoded.id.filter(|_| sketched_run) {
             out.sketched_runs.insert(id);
+        }
+        // The exporter derives a stair's type from its runs only where no
+        // export parameter of the stair or its type sets one.
+        if let Some(id) = decoded.id.filter(|_| {
+            let has = |field: &str| decoded.fields.iter().any(|(name, _)| name == field);
+            has(crate::partition_schema_mvp::STAIR_WITHOUT_FLIGHTS_FIELD)
+                && !has(crate::partition_schema_mvp::IFC_PREDEFINED_TYPE_FIELD)
+                && !has(crate::partition_schema_mvp::IFC_EXPORT_AS_FIELD)
+        }) {
+            out.stairs_without_flights.insert(id);
         }
         let family_space = space_by_export_value(&decoded);
         // an element redirected to another entity than its category's
@@ -3139,6 +3153,11 @@ pub(super) fn reference_set_kinds(
         .iter()
         .filter(|set| set.applies_to(ifc_type, predefined_type))
         .filter(|set| CONFIRMED_REFERENCE_SETS.contains(&set.name))
+        // Revit's exports write a footing's Reference only on wall
+        // foundations. Before 2024 every foundation is written as a footing,
+        // where on the one such save an export holds (`rst_advanced` 2019,
+        // upgraded by Revit 2024 and 2026) Revit writes slabs.
+        .filter(|set| set.name != "Pset_FootingCommon" || predefined_type == Some("STRIP_FOOTING"))
         .filter_map(|set| Some((set.name, set.property_kind("Reference")?)))
         .collect()
 }
@@ -3154,6 +3173,11 @@ pub(super) fn reference_set_kinds(
 /// container ramp's body moves to ([`super::ramp_flights`]): Revit's exports
 /// give each such flight its ramp type's name there, on all 22 flights of the
 /// twelve BIM4LCA models and Snowdon Towers Architectural.
+/// `Pset_FootingCommon` joins for wall foundations (`STRIP_FOOTING`): Revit's
+/// IFC4 exports write their type's name there on every footing they hold, all
+/// wall foundations, and rvt-open's value is Revit's on each by Tag:
+/// `rst_basic`'s 4 in Revit 24.3's and 26.5's exports of its 2024 save and
+/// 26.5's of its 2026 save, and Snowdon Towers Structural's 9 in 26.5's.
 const CONFIRMED_REFERENCE_SETS: &[&str] = &[
     "Pset_AirTerminalTypeCommon",
     "Pset_BeamCommon",
@@ -3167,6 +3191,7 @@ const CONFIRMED_REFERENCE_SETS: &[&str] = &[
     "Pset_ElectricApplianceTypeCommon",
     "Pset_EnvironmentalImpactIndicators",
     "Pset_FireSuppressionTerminalTypeCommon",
+    "Pset_FootingCommon",
     "Pset_FurnitureTypeCommon",
     "Pset_LightFixtureTypeCommon",
     "Pset_MemberCommon",
@@ -4279,6 +4304,11 @@ fn add_beam_common(sets: &mut Vec<PropertySet>, framing: FramingSets, property: 
 /// that angle on each of the 291 beams with a line in the BIM4LCA office and
 /// housing, 36 of them sloped (3.586 degrees on a housing's 9), and 0 on each
 /// of the 255 level ones; before it only a level beam got it, 0.
+/// A vertical line gets none: `SlopeCalculator`'s location-line branch takes
+/// the line's angle against its projection on the plan, which a vertical line
+/// does not have, and where the 0 that Revit 2024's and Revit 2026's IFC4
+/// exports of `rst_advanced` 2019 write on its 10 vertical members comes from
+/// is not read.
 fn add_beam_slope(sets: &mut Vec<PropertySet>, framing: FramingSets, decoded: &DecodedElement) {
     if beam_extrusion_length(sets, framing).is_none() {
         return;
@@ -4293,8 +4323,12 @@ fn add_beam_slope(sets: &mut Vec<PropertySet>, framing: FramingSets, decoded: &D
     if !(length.is_finite() && length > 0.0) {
         return;
     }
+    let plan = delta[0].hypot(delta[1]);
+    if plan / length <= crate::partition_beam_axes::HORIZONTAL_EPS {
+        return;
+    }
     let slope = if (delta[2] / length).abs() > crate::partition_beam_axes::HORIZONTAL_EPS {
-        delta[2].abs().atan2(delta[0].hypot(delta[1]))
+        delta[2].abs().atan2(plan)
     } else {
         0.0
     };
@@ -5927,7 +5961,8 @@ fn record_class(decoded: &DecodedElement) -> Option<&str> {
 /// The mapping the export writes an element with before any "Export to IFC
 /// As" value: [`category_map::lookup_for_record`] from the record's own
 /// class and a framing instance's structural usage, with a horizontal
-/// bracing measured as `BRACE` typed as one.
+/// bracing measured as `BRACE` typed as one and, on a Revit 2026 save, a
+/// beam of usage 4 a `JOIST` and of usage 5 an `IfcMember` `PURLIN`.
 fn record_mapping(decoded: &DecodedElement) -> Option<&'static category_map::Mapping> {
     let structural_usage = decoded.fields.iter().find_map(|(name, value)| match value {
         InstanceField::Integer { value, .. }
@@ -5943,8 +5978,25 @@ fn record_mapping(decoded: &DecodedElement) -> Option<&'static category_map::Map
         name == crate::partition_schema_mvp::BRACE_TYPE_FIELD
             && matches!(value, InstanceField::Bool(true))
     });
+    // a joist or a purlin on a release a Revit 2024 export cannot exist
+    // for types as that release's export does.
+    let usage_class_release = decoded.fields.iter().any(|(name, value)| {
+        name == crate::partition_schema_mvp::USAGE_CLASS_RELEASE_FIELD
+            && matches!(value, InstanceField::Bool(true))
+    });
+    let framing_beam = decoded.class == "StructuralFraming" && mapping.ifc_type == "IFCBEAM";
     if brace && std::ptr::eq(mapping, &category_map::HORIZONTAL_BRACING_MEMBER) {
         Some(&category_map::HORIZONTAL_BRACING_BRACE)
+    } else if usage_class_release
+        && framing_beam
+        && structural_usage == Some(category_map::JOIST_USAGE)
+    {
+        Some(&category_map::JOIST_BEAM)
+    } else if usage_class_release
+        && framing_beam
+        && structural_usage == Some(category_map::PURLIN_USAGE)
+    {
+        Some(&category_map::PURLIN_MEMBER)
     } else {
         Some(mapping)
     }

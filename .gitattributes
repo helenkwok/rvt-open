@@ -1,0 +1,16 @@
+# Text files are stored and checked out with LF line endings on every OS, so
+# the shell scripts run under Git Bash or WSL on a Windows clone, and the crate
+# embeds the same bytes there as on Linux (src/capability.rs and
+# src/ifc/dwg_layers.rs read files with include_str!). Git already tells binary
+# files apart; the formats below are named so that no core.autocrlf setting
+# can convert one. No text file is marked binary, so tools/ci/identity-check.sh
+# (git grep -I) still reads every one.
+* text=auto eol=lf
+
+*.rvt binary
+*.rfa binary
+*.rte binary
+*.rft binary
+*.bin binary
+*.png binary
+*.woff2 binary

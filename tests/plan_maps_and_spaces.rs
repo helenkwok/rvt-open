@@ -91,7 +91,11 @@ fn nordic_office_concrete_plan_maps_and_spaces() {
 // maps split by placement. 2 -> 3 beam axes: the office's 8 beams of a
 // rectangular tube type are now drawn as that tube, in 3 maps where there
 // were 2, and the third takes its Axis.
-const PINNED_PLAN: (usize, usize, usize, usize) = (254, 137, 3, 12);
+// 254 -> 305 footprints and 12 -> 11 maps whose users differ: column,
+// structural column, framing and casework instances that use their own
+// geometry now take their own type, so each writes its own map and footprint
+// rather than drawing its symbol's shared one.
+const PINNED_PLAN: (usize, usize, usize, usize) = (305, 137, 3, 11);
 /// 306 spaces: 234 rooms, 30 areas and 42 family instances (`USERDEFINED`);
 /// 74 `NOTDEFINED`: the 30 areas and the 44 rooms whose "IFC Predefined
 /// Revit 2027.1 writes them).

@@ -168,8 +168,14 @@ fn nordic_office_concrete_maps_family_instances_and_writes_used_types() {
 // own export of this file. 1,944 -> 1,945 maps and 2,235 -> 2,236 type objects:
 // the 8 beams of a rectangular tube type are drawn as that tube, so the export
 // writes 3 `Putkipalkki - suorakaide:PA-1` beam types where it wrote 2.
-const PINS: (usize, usize, usize, usize, usize) = (1_945, 11_691, 2_236, 2_236, 0);
+// 1,945 -> 2,211 maps and 2,236 -> 2,502 type objects: column, structural
+// column, framing and casework instances that use their own geometry now take
+// their own type, as Revit's export writes them, each holding its own map.
+const PINS: (usize, usize, usize, usize, usize) = (2_211, 11_691, 2_502, 2_502, 0);
 
 /// Under `open`: type objects are one per Revit type, not split by map
-/// (1,302 typing elements), plus the 34 types no element uses.
-const OPEN_TYPES: (usize, usize) = (1_336, 1_302);
+/// (1,302 typing elements), plus the 34 types no element uses. 1,336 -> 1,676
+/// type objects and 1,302 -> 1,642 typing elements: column, structural column,
+/// framing and casework instances that use their own geometry take their own
+/// type.
+const OPEN_TYPES: (usize, usize) = (1_676, 1_642);
