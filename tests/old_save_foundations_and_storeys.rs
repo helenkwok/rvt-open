@@ -210,11 +210,7 @@ fn rst_basic_wall_foundations_on_2016_to_2023_take_their_2024_saves_names() {
         };
         let got = wall_foundation_names(&step(&path));
         assert_eq!(got.len(), RST_BASIC_OLD.0, "rst_basic {release}: {got:?}");
-        assert!(
-            got.iter()
-                .all(|(name, kind)| name.starts_with("Wall Foundation:") && kind != "$"),
-            "rst_basic {release}: {got:?}"
-        );
+        assert_eq!(got, want, "rst_basic {release}: names against 2024's");
     }
 }
 
