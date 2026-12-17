@@ -6,6 +6,8 @@
 //! `IfcFooting` `STRIP_FOOTING`, as on 2024. A family instance of the category
 //! stays an `IfcFooting` with no predefined type on those saves, as Revit
 //! 2015's own export writes one, while on 2024 it is an `IfcSlab` `BASESLAB`.
+//! A wall foundation is named `Wall Foundation:<type>:<id>` and typed from its
+//! native record, as on 2024.
 //! A 2023 save's storeys take their Level type's name as
 //! `Pset_BuildingStoreyCommon` `Reference`, as the 2024 save's do.
 //!
@@ -167,6 +169,51 @@ fn rst_basic_wall_foundations_are_strip_footings_on_2016_to_2023_and_its_instanc
             (strip, other),
             RST_BASIC_OLD,
             "rst_basic {release}: (STRIP_FOOTING footings, other footings)"
+        );
+    }
+}
+
+/// `Wall Foundation:<type>` (the name less its element id) and `ObjectType` of
+/// every `IfcFooting` `STRIP_FOOTING`, sorted.
+fn wall_foundation_names(step: &str) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = entities(step)
+        .values()
+        .filter(|(entity, args)| entity == "IFCFOOTING" && args.contains(".STRIP_FOOTING."))
+        .map(|(_, args)| {
+            let a = split_args(args);
+            let name = a.get(2).cloned().unwrap_or_default();
+            let name = name
+                .trim_matches('\'')
+                .rsplit_once(':')
+                .map_or(name.clone(), |(head, _)| head.to_string());
+            (name, a.get(4).cloned().unwrap_or_default())
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn rst_basic_wall_foundations_on_2016_to_2023_take_their_2024_saves_names() {
+    let Some(later) = sample(2024, "rst_basic_sample_project") else {
+        return;
+    };
+    let want = wall_foundation_names(&step(&later));
+    assert!(
+        want.iter()
+            .all(|(name, kind)| name.starts_with("Wall Foundation:") && kind != "$"),
+        "rst_basic 2024: {want:?}"
+    );
+    for release in 2016..=2023 {
+        let Some(path) = sample(release, "rst_basic_sample_project") else {
+            continue;
+        };
+        let got = wall_foundation_names(&step(&path));
+        assert_eq!(got.len(), RST_BASIC_OLD.0, "rst_basic {release}: {got:?}");
+        assert!(
+            got.iter()
+                .all(|(name, kind)| name.starts_with("Wall Foundation:") && kind != "$"),
+            "rst_basic {release}: {got:?}"
         );
     }
 }
