@@ -34,14 +34,14 @@ jobs:
       # tried once more, so that it does not turn the run red on its own.
       - id: sarif
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: results.sarif
           category: scorecard
       - if: steps.sarif.outcome == 'failure'
         run: sleep 30
       - if: steps.sarif.outcome == 'failure'
-        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: results.sarif
           category: scorecard
