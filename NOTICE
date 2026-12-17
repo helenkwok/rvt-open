@@ -72,7 +72,7 @@ Third-party dependencies (runtime)
   mimalloc      — MIT (the command-line tools' memory allocator, with the
                   C allocator it builds, also MIT)
   acadrust      — MPL-2.0 (rvt-dwg's DWG/DXF engine, https://github.com/hakanaktt/acadrust,
-                  used unmodified from crates.io at version 0.6.8; its source is available
+                  used unmodified from crates.io at version 0.6.9; its source is available
                   there. acadrust's DWG code is ported from ACadSharp, MIT, Copyright (c) 2021
                   Albert Domenech, as acadrust's THIRD_PARTY_NOTICES.md records.)
 
