@@ -207,7 +207,11 @@ pub fn route_episode(
         .position(|r| r.greatest_episode >= i64::from(episode))
         .ok_or_else(|| anyhow::anyhow!("modification episode outside increment ranges"))?;
     let mut index = initial;
-    for _ in 0..=128 {
+    // Every step moves to a later row (checked below), and a row past the
+    // table is refused, so the walk ends within the table's length. A fixed
+    // hop budget refused the long compaction chains of much-edited projects,
+    // and with them every element routed through the chain.
+    loop {
         let row = increments
             .get(index)
             .ok_or_else(|| anyhow::anyhow!("increment redirect outside table"))?;
@@ -251,7 +255,6 @@ pub fn route_episode(
         );
         index = target as usize;
     }
-    anyhow::bail!("increment redirect recursion budget exceeded")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -59,6 +59,7 @@
 
 hardening fuzz_regressions
 hardening history_hardening
+hardening increment_routing
 hardening skipped_members
 hardening stream_size_guards
 hardening symbol_graphics_hardening

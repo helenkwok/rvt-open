@@ -217,6 +217,8 @@ mod ifc_synthetic_project;
 mod ifc_synthetic_structural;
 #[path = "../ifcx_writer.rs"]
 mod ifcx_writer;
+#[path = "../increment_routing.rs"]
+mod increment_routing;
 #[path = "../invert_elevation.rs"]
 mod invert_elevation;
 #[path = "../is_external.rs"]
