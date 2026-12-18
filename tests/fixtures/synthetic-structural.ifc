@@ -1,7 +1,7 @@
 ISO-10303-21;
 HEADER;
 FILE_DESCRIPTION(('ViewDefinition [DesignTransferView_V1.0]'),'2;1');
-FILE_NAME('Synthetic Structural Project (IFC-44).ifc','2023-11-14T22:13:20',('rvt-open'),('rvt-open contributors'),'rvt-open 0.1.0','rvt-open STEP writer','');
+FILE_NAME('Synthetic Structural Project (IFC-44).ifc','2023-11-14T22:13:20',('rvt-open'),('rvt-open contributors'),'rvt-open 0.2.0','rvt-open STEP writer','');
 FILE_SCHEMA(('IFC4'));
 ENDSEC;
 /* Second synthetic fixture \X2\2014\X0\ columns / beams / shared doors / faceted-brep furniture \X2\2014\X0\ for regression-proofing the IFC-17 / IFC-20 / IFC-21 / IFC-24 / IFC-30 emission paths. */
@@ -9,7 +9,7 @@ DATA;
 #1=IFCPERSON($,$,'rvt-open',$,$,$,$,$);
 #2=IFCORGANIZATION($,'rvt-open','Clean-room Apache-2 Revit reader',$,$);
 #3=IFCPERSONANDORGANIZATION(#1,#2,$);
-#4=IFCAPPLICATION(#2,'0.1.0','rvt-open','rvt_open');
+#4=IFCAPPLICATION(#2,'0.2.0','rvt-open','rvt_open');
 #5=IFCOWNERHISTORY(#3,#4,$,.NOCHANGE.,$,$,$,1700000000);
 #6=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
 #7=IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.);
