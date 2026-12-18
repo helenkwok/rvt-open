@@ -1721,7 +1721,7 @@ dependencies = [
 
 [[package]]
 name = "rvt-open"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "arrow-array",
@@ -1756,7 +1756,7 @@ dependencies = [
 
 [[package]]
 name = "rvt-open-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "rmcp",
@@ -1774,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "rvt-py"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "pyo3",
@@ -1786,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "rvt-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "daylight-rt",
  "getrandom 0.4.4",

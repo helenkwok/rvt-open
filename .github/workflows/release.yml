@@ -46,7 +46,8 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          d=rvt-open-${GITHUB_REF_NAME}-${{ matrix.target }}; mkdir "$d"
+          # A branch dry run's ref name may hold a slash (release/vX.Y.Z), which would read as a directory.
+          d=rvt-open-${GITHUB_REF_NAME//\//-}-${{ matrix.target }}; mkdir "$d"
           for f in target/${{ matrix.target }}/release/rvt-*; do case $f in *.d|*.pdb) ;; *) [ -f "$f" ] && [ -x "$f" -o "${f##*.}" = exe ] && cp "$f" "$d/";; esac; done
           cp LICENSE NOTICE README.md "$d/"
           if [ "$RUNNER_OS" = Windows ]; then 7z a "$d.zip" "$d" >/dev/null; else tar czf "$d.tar.gz" "$d"; fi
@@ -55,7 +56,7 @@ jobs:
         run: |
           cargo cyclonedx --manifest-path Cargo.toml --format json --spec-version 1.5 --all \
             --target ${{ matrix.target }} --override-filename sbom
-          mv sbom.json "rvt-open-${GITHUB_REF_NAME}-${{ matrix.target }}.cdx.json"
+          mv sbom.json "rvt-open-${GITHUB_REF_NAME//\//-}-${{ matrix.target }}.cdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: "cli-${{ matrix.target }}", path: "rvt-open-*.*" }
   wasm:
@@ -78,18 +79,18 @@ jobs:
         shell: bash
         run: tools/ci/install-cargo-tools.sh "wasm-bindgen@${{ env.WB }},cargo-cyclonedx@0.5.9"
       - run: |
-          d=rvt-open-wasm-${GITHUB_REF_NAME}
+          d=rvt-open-wasm-${GITHUB_REF_NAME//\//-}
           tools/ci/wasm-package.sh "$d"
           tar czf "$d.tar.gz" "$d"
       - name: SBOM (CycloneDX) for the wasm package
         run: |
           cargo cyclonedx --manifest-path rvt-wasm/Cargo.toml --format json --spec-version 1.5 --all \
             --target wasm32-unknown-unknown --override-filename sbom
-          mv rvt-wasm/sbom.json "rvt-open-wasm-${GITHUB_REF_NAME}.cdx.json"
+          mv rvt-wasm/sbom.json "rvt-open-wasm-${GITHUB_REF_NAME//\//-}.cdx.json"
           # wasm64 builds on nightly (.cargo/config.toml passes it a -Z flag), so its metadata does too.
           RUSTUP_TOOLCHAIN=nightly-2026-10-30 cargo cyclonedx --manifest-path rvt-wasm/Cargo.toml --format json --spec-version 1.5 --all \
             --target wasm64-unknown-unknown --override-filename sbom
-          mv rvt-wasm/sbom.json "rvt-open-wasm64-${GITHUB_REF_NAME}.cdx.json"
+          mv rvt-wasm/sbom.json "rvt-open-wasm64-${GITHUB_REF_NAME//\//-}.cdx.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: wasm, path: "rvt-open-wasm-*.tar.gz\nrvt-open-wasm*.cdx.json" }
   attest:

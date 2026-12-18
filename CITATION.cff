@@ -2,6 +2,8 @@ cff-version: 1.2.0
 message: "If you use rvt-open in academic or archival work, please cite it using this metadata."
 title: "rvt-open: Clean-room reader and exporter for Autodesk Revit files"
 type: software
+version: 0.2.0
+date-released: "2026-12-18"
 license: Apache-2.0
 repository-code: "https://github.com/helenkwok/rvt-open"
 abstract: >-
