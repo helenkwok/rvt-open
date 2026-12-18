@@ -103,13 +103,17 @@ no session, and it never asks the client for anything (no sampling, elicitation
 or roots), so it works with a client that offers none of them.
 
 - `tools/list` is sorted by name and fresh for an hour (`ttlMs`) for a
-  2026-07-28 client, since the inventory is fixed per binary.
+  2026-07-28 client, since the inventory is fixed per binary. It is one page:
+  the server issues no cursor, and a request that carries one is refused with
+  -32602.
 - Every tool declares an `outputSchema` and returns `structuredContent`, with
   the same JSON as a text block. A tool error has `isError` set and a text
   message. Bad arguments (a missing field, a value of the wrong type) are tool
   errors too, not JSON-RPC errors, so the model can correct them: the tools read
   their arguments themselves, because rmcp's `Parameters` extractor answers a
   malformed argument object with a protocol error.
+  Arguments that are not an object at all (`null` included) never reach a
+  tool: rmcp answers them with -32602.
 - The input and output schema of every tool, and their descriptions, are in
   [`mcp-tools.md`](mcp-tools.md), rendered from [`mcp-tools.json`](mcp-tools.json),
   which is what the built server reports for `tools/list` (the end-to-end test

@@ -565,9 +565,12 @@ impl ServerHandler for RvtServer {
 
     async fn list_tools(
         &self,
-        _request: Option<PaginatedRequestParams>,
+        request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
+        // The list is one page and the server issues no cursor, so a cursor is
+        // refused (-32602), as rmcp's own `#[tool_handler]` list does.
+        rmcp::handler::server::common::reject_cursor(request.as_ref())?;
         let modern = context
             .protocol_version()
             .is_some_and(|version| version >= ProtocolVersion::V_2026_07_28);

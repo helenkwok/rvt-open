@@ -1425,6 +1425,25 @@ fn wire_discipline_on_raw_stdio() {
             .is_some_and(|supported| supported.contains(&json!("2026-07-28")))
     );
 
+    // tools/list is one page: a cursor the server never issued is -32602.
+    server.send(&json!({
+        "jsonrpc": "2.0", "id": 4, "method": "tools/list",
+        "params": { "cursor": "next", "_meta": modern_meta() }
+    }));
+    let cursor = server.recv();
+    assert_eq!(cursor["id"], 4);
+    assert_eq!(cursor["error"]["code"], -32602, "{cursor}");
+
+    // `arguments: null` is not a call rmcp accepts (rmcp 3.13): it answers
+    // -32602 and the tool never runs; the session goes on.
+    server.send(&json!({
+        "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+        "params": { "name": "open_model", "arguments": null, "_meta": modern_meta() }
+    }));
+    let null_arguments = server.recv();
+    assert_eq!(null_arguments["id"], 5);
+    assert_eq!(null_arguments["error"]["code"], -32602, "{null_arguments}");
+
     // A call with a progress token: progress notifications come first, then
     // the response, in the stateless result shape.
     let mut meta = modern_meta();
