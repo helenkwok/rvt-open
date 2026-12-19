@@ -83,6 +83,8 @@ hybrid_analysis() {
         sleep 20
       done
       quick=$(jq -r '[.scanners_v2 // {} | to_entries[] | select(.value != null) | "\(.value.name // .key) \(.value.status // "?")"] | join(", ") | if . == "" then "no scanner results yet" else . end' <<< "${r:-null}" 2>/dev/null) || quick="no scanner results yet"
+      # Polling can run out before the scan says it finished: say so rather than pass partial results as final.
+      [ "$(jq -r .finished <<< "${r:-null}" 2>/dev/null)" = true ] || quick="not finished when checked: $quick"
     else echo "::warning::hybrid-analysis: quick scan failed for $name"; fi
     case $name in
       *windows*.zip) env=160 envname="Windows 10 64 bit" ;;

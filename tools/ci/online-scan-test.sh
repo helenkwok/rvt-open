@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Tests the Hybrid Analysis section tools/ci/online-scan.sh writes for scans.md, against a mocked API:
 # a curl and a sleep on PATH answer from the JSON below, so nothing is sent anywhere and no key is real.
-# Cases: quick scan and sandbox run, quick scan only (the archive has no sandbox environment, or the
+# Cases: quick scan and sandbox run, a quick scan that never reports finishing, quick scan only (the archive has no sandbox environment, or the
 # key's quota is used up), a key the API refuses, and no key. Each must leave a well-formed table, exit 0,
 # and never write the key into the section or onto curl's command line.
 set -euo pipefail
@@ -12,7 +12,8 @@ cat > "$tmp/bin/sleep" <<'SH'
 #!/bin/sh
 exit 0
 SH
-# Answers by the URL (the last argument) and $MOCK: ok, quota (quota used up) or refused (HTTP 403).
+# Answers by the URL (the last argument) and $MOCK: ok, quota (quota used up), unfinished (the quick scan
+# never reports finishing) or refused (HTTP 403).
 cat > "$tmp/bin/curl" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$MOCK_ARGV"
@@ -22,7 +23,7 @@ case $url in
   */key/current) echo '{"auth_level_name":"restricted"}' ;;
   */key/submission-quota) [ "$MOCK" = quota ] && q=true || q=false; echo "{\"detonation\":{\"quota_reached\":$q}}" ;;
   */quick-scan/file) echo '{"id":"qs1"}' ;;
-  */quick-scan/qs1) echo '{"finished":true,"scanners_v2":{"crowdstrike_ml":{"name":"CrowdStrike Falcon Static Analysis (ML)","status":"no-result"},"metadefender":{"name":"Metadefender","status":"clean"},"virustotal":null}}' ;;
+  */quick-scan/qs1) [ "$MOCK" = unfinished ] && f=false || f=true; echo '{"finished":'"$f"',"scanners_v2":{"crowdstrike_ml":{"name":"CrowdStrike Falcon Static Analysis (ML)","status":"no-result"},"metadefender":{"name":"Metadefender","status":"clean"},"virustotal":null}}' ;;
   */submit/file) echo '{"job_id":"6763c0ffee0123456789abcd","environment_id":330}' ;;
   *) exit 22 ;;
 esac
@@ -54,6 +55,7 @@ check ok "$key" "| File | Quick scan | Falcon Sandbox | Report |" \
   "$linux $quick | submitted (Linux (Ubuntu 24.04, 64 bit), environment 330), https://hybrid-analysis.com/sample/" \
   '| `rvt-open-wasm-v9.9.9\|x.tar.gz` |'" $quick | not submitted: no matching environment | https://hybrid-analysis.com/sample/"
 check quota "$key" "$linux $quick | not submitted: the key's submission quota is used up |"
+check unfinished "$key" "$linux not finished when checked: $quick |"
 check refused "$key" "$linux failed | submission failed (Linux (Ubuntu 24.04, 64 bit)) |"
 check none "" "Not run: no API key was configured." "$linux not scanned | not submitted | |"
 [ "$fail" = 0 ] && echo "online-scan-test: all cases pass"
