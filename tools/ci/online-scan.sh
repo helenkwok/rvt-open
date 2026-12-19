@@ -39,7 +39,7 @@ virustotal() {
 
 metadefender() {
   printf 'apikey: %s\n' "$METADEFENDER_API_KEY" > "$hdr"
-  local base=https://api.metadefender.com/v4 f name id r limit_mb mb i
+  local base=https://api.metadefender.com/v4 f name id r limit_mb mb
   section "MetaDefender Cloud" "Each archive was scanned by MetaDefender Cloud's multi-engine scan. The result is the verdict and the number of engines that flagged the file out of those that scanned it."
   # The key's own limits (upload size in MB, daily Prevention API calls) decide what can be sent.
   limit_mb=$(api "$base/apikey/" | jq -r '.max_archive_file_size // .max_upload_file_size // empty') || limit_mb=
@@ -49,7 +49,7 @@ metadefender() {
     if [ -n "$limit_mb" ] && [ "$mb" -gt "$limit_mb" ]; then row "$name" "not scanned: $mb MB is over the key's $limit_mb MB limit"; continue; fi
     id=$(api -H "filename: $name" -F "file=@$f" "$base/file" | jq -er .data_id) || { failed "$name" upload; continue; }
     r=
-    for i in $(seq 1 20); do
+    for _ in $(seq 1 20); do
       sleep 20
       r=$(api "$base/file/$id") || continue
       [ "$(jq -r '.scan_results.progress_percentage // 0' <<< "$r")" = 100 ] && break
