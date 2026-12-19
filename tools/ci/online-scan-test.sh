@@ -28,7 +28,8 @@ case $url in
 esac
 SH
 chmod +x "$tmp/bin/"*
-for a in rvt-open-v9.9.9-x86_64-unknown-linux-gnu.tar.gz rvt-open-wasm-v9.9.9.tar.gz; do echo "$a" > "$tmp/dist/$a"; done
+# The wasm archive's name holds a | (a ref can), which must not split its row.
+for a in rvt-open-v9.9.9-x86_64-unknown-linux-gnu.tar.gz 'rvt-open-wasm-v9.9.9|x.tar.gz'; do echo "$a" > "$tmp/dist/$a"; done
 key=mock-key-not-real-0123456789
 fail=0
 check() { # case, key, expected lines...
@@ -40,7 +41,7 @@ check() { # case, key, expected lines...
   fi
   for want; do grep -qF -- "$want" "$md" || { echo "FAIL $c: no line containing: $want"; fail=1; }; done
   # Every table row has the header's four columns.
-  awk -F'|' '/^\|/ && NF != 6 { print "FAIL '"$c"': bad row: " $0; bad=1 } END { exit bad }' "$md" || fail=1
+  sed 's/\\|//g' "$md" | awk -F'|' '/^\|/ && NF != 6 { print "FAIL '"$c"': bad row: " $0; bad=1 } END { exit bad }' || fail=1
   [ "$(grep -c '^| `' "$md")" = 2 ] || { echo "FAIL $c: expected 2 archive rows"; fail=1; }
   if grep -qF "$key" "$md" "$tmp/argv"; then echo "FAIL $c: key in the section or on curl's command line"; fail=1; fi
   echo "--- $c"; cat "$md"
@@ -48,9 +49,10 @@ check() { # case, key, expected lines...
 # shellcheck disable=SC2016 # the backticks are Markdown, not a command
 linux='| `rvt-open-v9.9.9-x86_64-unknown-linux-gnu.tar.gz` |'
 quick='CrowdStrike Falcon Static Analysis (ML) no-result, Metadefender clean'
+# shellcheck disable=SC2016 # the backticks are Markdown, not a command
 check ok "$key" "| File | Quick scan | Falcon Sandbox | Report |" \
   "$linux $quick | submitted (Linux (Ubuntu 24.04, 64 bit), environment 330), https://hybrid-analysis.com/sample/" \
-  "$quick | not submitted: no matching environment | https://hybrid-analysis.com/sample/"
+  '| `rvt-open-wasm-v9.9.9\|x.tar.gz` |'" $quick | not submitted: no matching environment | https://hybrid-analysis.com/sample/"
 check quota "$key" "$linux $quick | not submitted: the key's submission quota is used up |"
 check refused "$key" "$linux failed | submission failed (Linux (Ubuntu 24.04, 64 bit)) |"
 check none "" "Not run: no API key was configured." "$linux not scanned | not submitted | |"

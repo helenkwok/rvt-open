@@ -60,12 +60,12 @@ metadefender() {
 
 hybrid_analysis() {
   local base=https://hybrid-analysis.com/api/v2 f name sum id r env envname quick sandbox quota_full=''
-  local intro="Each archive was given a Hybrid Analysis quick scan (CrowdStrike Falcon Static Analysis and MetaDefender), and the Windows, Linux x86_64 and macOS arm64 archives a CrowdStrike Falcon Sandbox run in a matching environment when the key's quota allowed it. A sandbox report can take a while to complete after the release is published."
+  local intro="Each archive is sent for a Hybrid Analysis quick scan (CrowdStrike Falcon Static Analysis and MetaDefender), and the Windows, Linux x86_64 and macOS arm64 archives for a CrowdStrike Falcon Sandbox run in a matching environment when the key's quota allows it. Each row gives what happened to that archive. A sandbox report can take a while to complete after the release is published."
   [ -n "${HYBRID_ANALYSIS_API_KEY:-}" ] || intro="Not run: no API key was configured."
   printf '## Hybrid Analysis\n\n%s\n\n| File | Quick scan | Falcon Sandbox | Report |\n|---|---|---|---|\n' "$intro" > "$out"
   if [ -z "${HYBRID_ANALYSIS_API_KEY:-}" ]; then
     echo "::warning::hybrid-analysis: no API key, nothing scanned"
-    for f; do echo "| \`${f##*/}\` | not scanned | not submitted | |" >> "$out"; done
+    for f; do name=${f##*/}; echo "| \`${name//|/\\|}\` | not scanned | not submitted | |" >> "$out"; done
     return
   fi
   printf 'api-key: %s\n' "$HYBRID_ANALYSIS_API_KEY" > "$hdr"
@@ -95,7 +95,8 @@ hybrid_analysis() {
     elif id=$(api -F "environment_id=$env" -F "file=@$f" "$base/submit/file" | jq -er .job_id); then
       sandbox="submitted ($envname, environment $env), https://hybrid-analysis.com/sample/$sum/$id"
     else echo "::warning::hybrid-analysis: sandbox submission failed for $name"; sandbox="submission failed ($envname)"; fi
-    echo "| \`$name\` | $quick | $sandbox | https://hybrid-analysis.com/sample/$sum |" >> "$out"
+    # A | in a name or a vendor's text would split the cell.
+    echo "| \`${name//|/\\|}\` | ${quick//|/\\|} | $sandbox | https://hybrid-analysis.com/sample/$sum |" >> "$out"
     sleep 5
   done
   cat "$out"
