@@ -105,7 +105,7 @@ CI checks each format with its official validator ([`tools/ci/validators/`](tool
 
 ## Verifying downloads
 
-Each release archive has a build provenance attestation, an entry in `SHA256SUMS`, a CycloneDX SBOM, a Trivy report and a ClamAV scan that must be clean before the release is published. `scans.md` collects the ClamAV result and, when those services are configured, each archive's VirusTotal and MetaDefender Cloud report links; Hybrid Analysis results are in the release workflow's log. To check that an archive was built by this repository's release workflow:
+Each release archive has a build provenance attestation, an entry in `SHA256SUMS`, a CycloneDX SBOM, a Trivy report and a ClamAV scan that must be clean before the release is published. `scans.md` collects the ClamAV result and, when those services are configured, each archive's VirusTotal, MetaDefender Cloud and Hybrid Analysis results and report links. To check that an archive was built by this repository's release workflow:
 
 ```sh
 gh attestation verify rvt-open-vX.Y.Z-x86_64-unknown-linux-gnu.tar.gz -R helenkwok/rvt-open

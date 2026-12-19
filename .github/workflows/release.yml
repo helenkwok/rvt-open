@@ -3,7 +3,7 @@ name: Release
 # Every archive ships with a build provenance attestation, a CycloneDX SBOM, a Trivy report on that SBOM,
 # an entry in SHA256SUMS, a ClamAV scan that must be clean before anything is published and, for each
 # scanning service whose key is set (VirusTotal, MetaDefender Cloud, Hybrid Analysis), an upload. The
-# results are in the scans.md asset, except Hybrid Analysis's, which are printed to this workflow's log.
+# results are in the scans.md asset.
 # How to check them: SECURITY.md, "Verifying a release".
 # Run by hand (workflow_dispatch) on a branch, it is the release's dry run: every archive is built,
 # packaged and scanned with ClamAV, and nothing is attested, uploaded to a scanning service or published.

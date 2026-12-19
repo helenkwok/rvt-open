@@ -121,8 +121,8 @@ report for that exact file (it is keyed by the SHA-256).
 - **VirusTotal** and **MetaDefender Cloud** (OPSWAT, multi-engine) each get every archive uploaded, and
   their verdicts and report links are listed.
 - **Hybrid Analysis** (CrowdStrike Falcon Sandbox) gives each archive a quick scan, and the Windows, Linux
-  x86_64 and macOS arm64 archives a sandbox run. Its results and report links are printed in the release
-  workflow's log (the Actions run for the tag), not in `scans.md`, which only notes that it ran.
+  x86_64 and macOS arm64 archives a sandbox run when the key's quota allows it. `scans.md` lists each
+  archive's quick scan result, its sandbox submission and the report links.
 - These three run only when the service's key is configured, and a service being unavailable does not
   stop a release, so a section can say "not run" or "upload failed". The uploads are public on each
   service.
