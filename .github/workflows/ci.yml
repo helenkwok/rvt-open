@@ -73,6 +73,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - run: python3 tools/release/changelog.py check
+      # The release's Hybrid Analysis section of scans.md, against a mocked API.
+      - run: shellcheck tools/ci/online-scan.sh tools/ci/online-scan-test.sh && tools/ci/online-scan-test.sh
       - id: scope
         run: tools/ci/change-scope.sh >> "$GITHUB_OUTPUT"
         env:
