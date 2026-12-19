@@ -45,6 +45,7 @@ check() { # case, key, expected lines...
   if grep -qF "$key" "$md" "$tmp/argv"; then echo "FAIL $c: key in the section or on curl's command line"; fail=1; fi
   echo "--- $c"; cat "$md"
 }
+# shellcheck disable=SC2016 # the backticks are Markdown, not a command
 linux='| `rvt-open-v9.9.9-x86_64-unknown-linux-gnu.tar.gz` |'
 quick='CrowdStrike Falcon Static Analysis (ML) no-result, Metadefender clean'
 check ok "$key" "| File | Quick scan | Falcon Sandbox | Report |" \

@@ -59,7 +59,7 @@ metadefender() {
 }
 
 hybrid_analysis() {
-  local base=https://hybrid-analysis.com/api/v2 f name sum id r i env envname quick sandbox quota_full=
+  local base=https://hybrid-analysis.com/api/v2 f name sum id r env envname quick sandbox quota_full=''
   local intro="Each archive was given a Hybrid Analysis quick scan (CrowdStrike Falcon Static Analysis and MetaDefender), and the Windows, Linux x86_64 and macOS arm64 archives a CrowdStrike Falcon Sandbox run in a matching environment when the key's quota allowed it. A sandbox report can take a while to complete after the release is published."
   [ -n "${HYBRID_ANALYSIS_API_KEY:-}" ] || intro="Not run: no API key was configured."
   printf '## Hybrid Analysis\n\n%s\n\n| File | Quick scan | Falcon Sandbox | Report |\n|---|---|---|---|\n' "$intro" > "$out"
@@ -77,7 +77,7 @@ hybrid_analysis() {
     name=${f##*/}; sum=$(sha256sum "$f" | cut -d' ' -f1); quick="failed"; sandbox="not submitted"
     if id=$(api -F scan_type=all -F "submit_name=$name" -F "file=@$f" "$base/quick-scan/file" | jq -er .id); then
       r=
-      for i in $(seq 1 15); do
+      for _ in $(seq 1 15); do
         r=$(api "$base/quick-scan/$id") || { sleep 20; continue; }
         [ "$(jq -r .finished <<< "$r")" = true ] && break
         sleep 20
@@ -88,7 +88,7 @@ hybrid_analysis() {
       *windows*.zip) env=160 envname="Windows 10 64 bit" ;;
       *x86_64-unknown-linux-gnu*) env=330 envname="Linux (Ubuntu 24.04, 64 bit)" ;;
       *aarch64-apple-darwin*) env=430 envname="macOS Tahoe (ARM64)" ;;
-      *) env= envname= ;;
+      *) env='' envname='' ;;
     esac
     if [ -z "$env" ]; then sandbox="not submitted: no matching environment"
     elif [ -n "$quota_full" ]; then sandbox="not submitted: the key's submission quota is used up"
