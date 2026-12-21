@@ -168,7 +168,19 @@ fn retain_boundary_points(
             for edge in 0..3 {
                 let a = t[edge] as usize;
                 let b = t[(edge + 1) % 3] as usize;
-                let c = t[(edge + 2) % 3];
+                // Only a segment containing this sample can restore it.
+                // Reject other segments before searching the face boundary.
+                let ab = [points[b][0] - points[a][0], points[b][1] - points[a][1]];
+                let ap = [p[0] - points[a][0], p[1] - points[a][1]];
+                let length2 = ab[0] * ab[0] + ab[1] * ab[1];
+                let dot = ap[0] * ab[0] + ap[1] * ab[1];
+                if !(length2 > 1e-24
+                    && dot > 1e-12
+                    && dot < length2 - 1e-12
+                    && cross(points[a], points[b], p).abs() <= 1e-8)
+                {
+                    continue;
+                }
                 let edge_key = (
                     t[edge].min(t[(edge + 1) % 3]),
                     t[edge].max(t[(edge + 1) % 3]),
@@ -180,18 +192,8 @@ fn retain_boundary_points(
                                 <= 1e-8
                             && cross(points[*u as usize], points[*v as usize], p).abs() <= 1e-8
                     });
-                if !boundary_line {
-                    continue;
-                }
-                let ab = [points[b][0] - points[a][0], points[b][1] - points[a][1]];
-                let ap = [p[0] - points[a][0], p[1] - points[a][1]];
-                let length2 = ab[0] * ab[0] + ab[1] * ab[1];
-                let dot = ap[0] * ab[0] + ap[1] * ab[1];
-                if length2 > 1e-24
-                    && cross(points[a], points[b], p).abs() <= 1e-8
-                    && dot > 1e-12
-                    && dot < length2 - 1e-12
-                {
+                if boundary_line {
+                    let c = t[(edge + 2) % 3];
                     split = Some((
                         ti,
                         [t[edge], pi as u32, c],
@@ -2140,7 +2142,8 @@ pub fn uv_strip_triangles(
                 .zip(l.iter().cycle().skip(1))
                 .take(l.len())
                 .map(|(a, b)| if a[0] <= b[0] { (*a, *b) } else { (*b, *a) })
-                .filter(|(a, b)| b[0] - a[0] > 1e-12)
+                // Even a short edge can cross a strip after nearby knots merge.
+                .filter(|(a, b)| b[0] > a[0])
                 .collect()
         })
         .collect();
@@ -2215,13 +2218,18 @@ fn strip_crossings(
     u1: f64,
 ) -> Vec<Vec<StripCrossing>> {
     let um = 0.5 * (u0 + u1);
-    let at =
-        |(a, b): &([f64; 2], [f64; 2]), u: f64| a[1] + (b[1] - a[1]) * (u - a[0]) / (b[0] - a[0]);
+    // A strip side can lie just beyond a merged knot. Do not extrapolate
+    // along a steep edge past its actual endpoints.
+    let at = |(a, b): &([f64; 2], [f64; 2]), u: f64| {
+        a[1] + (b[1] - a[1]) * ((u - a[0]) / (b[0] - a[0])).clamp(0., 1.)
+    };
     edges
         .iter()
         .map(|l| {
             l.iter()
-                .filter(|(a, b)| a[0] < um && b[0] > um)
+                // A knot merged into a grid line can lie at the midpoint.
+                // Count a crossing there on the outgoing edge only.
+                .filter(|(a, b)| a[0] <= um && b[0] > um)
                 .map(|e| (at(e, um), at(e, u0), at(e, u1)))
                 .collect()
         })
@@ -2439,6 +2447,24 @@ mod uv_strip_tests {
         let (uv, tris) = uv_strip_triangles(&[outer, hole], &[0.5, 2.0, 3.5], 10.).unwrap();
         assert!((area(&uv, &tris) - 12.).abs() < 1e-9);
         assert!(tris.iter().all(|t| area(&uv, &[*t]) > 0.));
+
+        // The first triangle misses all three omitted boundary samples.
+        // Each must split an edge along the second triangle's base.
+        let points = [
+            [0., 0.],
+            [0.25, 0.],
+            [0.5, 0.],
+            [0.75, 0.],
+            [1., 0.],
+            [1., 1.],
+            [0., 1.],
+        ];
+        let edges = (0..6).map(|i| (i, i + 1)).chain([(0, 6)]).collect();
+        let mut shifted = vec![[0, 5, 6], [0, 4, 5]];
+        super::retain_boundary_points(&points, &edges, &mut shifted).unwrap();
+        assert_eq!(shifted.len(), 5);
+        assert_eq!(area(&points, &shifted), 1.);
+        assert!((0..7).all(|i| shifted.iter().flatten().any(|&v| v == i)));
     }
     #[test]
     fn slanted_cut_triangle_and_v_split() {
@@ -2446,6 +2472,25 @@ mod uv_strip_tests {
         let (uv, tris) = uv_strip_triangles(&[tri], &[1.0], 0.25).unwrap();
         assert!((area(&uv, &tris) - 2.).abs() < 1e-9);
         assert!(tris.len() > 4);
+
+        // The grid merges the vertex at 1 with its left neighbour.
+        // The strip centred on that vertex must still have two crossings.
+        let ring = vec![[0., 0.], [2., 0.], [2., 1.], [1., 1.], [0., 1.]];
+        let step = 2.0_f64.powi(-40);
+        let grid = [1. - step, 1. + step];
+        let (uv, tris) = uv_strip_triangles(&[ring], &grid, 2.).unwrap();
+        assert!((area(&uv, &tris) - 2.).abs() < 1e-12);
+
+        let narrow = vec![
+            [0., 0.],
+            [1., 0.],
+            [1. + 0.75e-12, 0.5],
+            [1. + 1.5e-12, 1.],
+            [0., 1.],
+        ];
+        let (uv, tris) = uv_strip_triangles(&[narrow], &[0.5], 2.).unwrap();
+        assert!((area(&uv, &tris) - 1.).abs() < 1e-9);
+        assert!(uv.iter().all(|p| (0.0..=1.0).contains(&p[1])));
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
