@@ -103,15 +103,27 @@ fn reconcile_increment_rows(
     local: &crate::graph_value::Fv,
 ) -> Result<Vec<Increment>> {
     // Global and local stream bookkeeping revisions can differ after a save.
-    // Equality is required for every field that determines physical routing;
-    // unrelated stream revision counters are not routing equivalence evidence.
+    // Compare routing fields only, allowing for a compacted local save.
     let increments = decode_increment_rows(global)?;
     let local_increments = decode_increment_rows(local)?;
-    ensure!(
-        increments == local_increments,
-        "global/local increment routing tables differ"
-    );
-    Ok(increments)
+    if increments == local_increments {
+        return Ok(increments);
+    }
+    // A workshared local save may keep the central history but store all
+    // elements in Partitions/0. Only the local table describes this file.
+    if let ([row], Some(last)) = (local_increments.as_slice(), increments.last())
+        && row.stored_elements > 0
+        && row.greatest_episode == last.greatest_episode
+        && row.total_episodes == last.total_episodes
+        && row.redirects.iter().all(|&(target, _)| target == -1)
+        && row
+            .redirects
+            .last()
+            .is_none_or(|&(_, count)| count == row.stored_elements)
+    {
+        return Ok(local_increments);
+    }
+    anyhow::bail!("global/local increment routing tables differ")
 }
 
 fn decode_increment_rows(value: &crate::graph_value::Fv) -> Result<Vec<Increment>> {
