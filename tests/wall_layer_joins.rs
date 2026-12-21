@@ -173,3 +173,57 @@ fn layered_ends_of_walls_of_different_heights_2024_samples() {
 fn layered_ends_of_walls_of_different_heights_nordic() {
     check("RVT_NORDIC_LCA_DIR", NORDIC);
 }
+
+#[test]
+fn only_straight_walls_receive_join_trims_and_thickness() {
+    use rvt::research::element_record_wall_joins::{WALL_BODY_SOURCE_FIELD, WALL_THICKNESS_FIELD};
+    use rvt::research::partition_element_records as per;
+    use std::collections::BTreeSet;
+
+    let mut schema = Vec::new();
+    let mut records = Vec::new();
+    for (tag, name) in [(12, "SWall"), (13, "FamilyInstance"), (14, "FaceWall")] {
+        schema.extend([0; 2]);
+        schema.extend((name.len() as u16).to_le_bytes());
+        schema.extend(name.as_bytes());
+        schema.extend([0; 14]); // Parent, version, field count and GUID count.
+        records.push(per::PartitionElementRecord {
+            stream: "Partitions/0".into(),
+            offset: 0,
+            element_id: u32::from(tag),
+            flags: 0,
+            builtin_category: per::OST_WALLS,
+            container: per::CONTAINER_NONE,
+            placement_kind: per::PLACEMENT_KIND_INSTANCE,
+            class_tag: tag,
+            bbox_feet: [0., 0., 0., 10., 1., 8.],
+            preceding_reference: None,
+            owner_reference: None,
+            references: vec![],
+            second_references: vec![],
+            id_from_enclosing_record: false,
+            design_option: None,
+        });
+    }
+    let classes = rvt::formats::schema_classes(&schema);
+    assert_eq!(classes.classes.len(), 3);
+    let levels = BTreeSet::new();
+    let without = mvp::wall_instances_from_records(records.clone(), &levels);
+    let walls = mvp::wall_instances_from_records_with_classes(records, &levels, Some(&classes));
+    assert_eq!(walls.len(), 3);
+    for field in [WALL_BODY_SOURCE_FIELD, WALL_THICKNESS_FIELD] {
+        assert!(
+            without
+                .iter()
+                .all(|w| w.fields.iter().any(|(k, _)| k == field))
+        );
+        for wall in &walls {
+            assert_eq!(
+                wall.fields.iter().any(|(k, _)| k == field),
+                wall.id == Some(12),
+                "{field} on {:?}",
+                wall.id
+            );
+        }
+    }
+}
