@@ -37,13 +37,10 @@ pub const DEFAULT_MAX_FILE_BYTES: u64 = u64::MAX;
 /// largest stored stream is 153 MiB.
 pub const DEFAULT_MAX_STREAM_BYTES: u64 = u64::MAX;
 
-/// The most inflated bytes the handle's partition memo holds at once
-/// ([`RevitFile::inflated_partition`]). Each stream is capped, at 1 GiB by
-/// default, but not their sum, so a crafted file of many streams held every
-/// one. No real file comes near 16 GiB: the 1.13 GB client model
-/// peaks at 5.1 GB in all (docs/viewer-api.md). Past it the memo is let go
-/// whole before the next stream joins it; a reader keeps the `Arc` it was
-/// given, and a later ask inflates again, so no output changes.
+/// Budget for inflated partitions and the prepared streams held with them.
+/// When a new inflate exceeds the remaining budget the memo resets. Readers
+/// keep their existing `Arc`s. A prepared stream that does not fit is used
+/// for the current walk only.
 const INFLATED_MEMO_BUDGET_BYTES: u64 = 16 << 30;
 
 /// The most bytes the memo of [`RevitFile::header_hits`] holds at once. A hit
@@ -182,7 +179,7 @@ pub struct RevitFile {
     /// the handle — `RevitFile` never writes — so one inflate serves
     /// all of them.
     inflated: std::collections::HashMap<String, Arc<compression::InflatedStream>>,
-    /// The inflated bytes `inflated` holds, kept under
+    /// Inflated and prepared bytes held by `inflated`, counted against
     /// [`INFLATED_MEMO_BUDGET_BYTES`].
     inflated_bytes: u64,
     /// Every `Partitions/*` stream inflated so far, held or not: the
@@ -1159,6 +1156,16 @@ impl RevitFile {
         self.inflated_bytes = 0;
     }
 
+    /// Charge a prepared buffer once, only if the memo can hold it.
+    pub(crate) fn reserve_prepared_bytes(&mut self, bytes: usize) -> bool {
+        let total = self.inflated_bytes.saturating_add(bytes as u64);
+        if total > INFLATED_MEMO_BUDGET_BYTES {
+            return false;
+        }
+        self.inflated_bytes = total;
+        true
+    }
+
     /// Read and inflate every gzip member of `name`, memoised.
     ///
     /// Repeat calls return the same shared buffer instead of reading
@@ -1171,9 +1178,21 @@ impl RevitFile {
             return Ok(Arc::clone(cached));
         }
         let raw = self.read_stream(name)?;
-        let inflated = Arc::new(compression::InflatedStream::from_stored_with_limits(
+        let stored_bytes = raw.len() as u64;
+        let prepared = compression::prepare_stream_owned(name, raw);
+        self.inflate_prepared_partition(name, &prepared, stored_bytes)
+    }
+
+    /// Inflate a cache miss using the same prepared bytes as the native walk.
+    pub(crate) fn inflate_prepared_partition(
+        &mut self,
+        name: &str,
+        prepared: &[u8],
+        stored_bytes: u64,
+    ) -> Result<Arc<compression::InflatedStream>> {
+        let inflated = Arc::new(compression::InflatedStream::from_prepared_with_limits(
             name,
-            &raw,
+            prepared,
             self.limits.inflate_limits,
         ));
         if let Some(event) = inflated.skipped_member() {
@@ -1198,7 +1217,7 @@ impl RevitFile {
             if let Some((kind, limit)) = capped {
                 self.note_unread(UnreadStream {
                     name: name.to_string(),
-                    stored_bytes: raw.len() as u64,
+                    stored_bytes,
                     kind,
                     limit: limit as u64,
                 });
