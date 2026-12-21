@@ -69,6 +69,18 @@ freeze_impl='^impl(<.*>)? !?core::marker::Freeze for '
 # freeze-api.txt (reported) in the current directory.
 compare_listings() {
     local base=$1 head=$2 verdict=0 added output
+    # Check both inputs before opening any output. Compare file identities
+    # so relative paths, symlinks and hard links are covered too.
+    if [[ ! -f "$base" || ! -f "$head" ]]; then
+        echo "::error::expected two API listing files" >&2
+        return 2
+    fi
+    for output in removed-api.txt added-api.txt freeze-api.txt base-only-api.txt head-only-api.txt; do
+        if [[ "$base" -ef "$output" || "$head" -ef "$output" ]]; then
+            echo "::error::an API listing is also an output file ($output)" >&2
+            return 2
+        fi
+    done
     for output in removed-api.txt added-api.txt freeze-api.txt; do
         : > "$output" || exit 1
     done

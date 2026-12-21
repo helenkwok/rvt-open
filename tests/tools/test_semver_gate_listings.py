@@ -137,10 +137,30 @@ def main():
     if not unreadable_ok:
         failures.append("a listing that cannot be read")
 
+    outputs = ("removed-api.txt", "added-api.txt", "freeze-api.txt", "base-only-api.txt", "head-only-api.txt")
+    for output in outputs:
+        for side in ("base", "head"):
+            with tempfile.TemporaryDirectory() as directory:
+                base = f"./{output}" if side == "base" else "base.txt"
+                head = f"./{output}" if side == "head" else "head.txt"
+                path = pathlib.Path(directory, output)
+                pathlib.Path(directory, base).write_text(listing(COMMON + [FN]))
+                pathlib.Path(directory, head).write_text(listing(COMMON))
+                before = path.read_bytes()
+                result = subprocess.run(
+                    ["bash", str(SCRIPT), "--listings", base, head], cwd=directory, capture_output=True, text=True
+                )
+                ok = result.returncode == 2 and path.exists() and path.read_bytes() == before
+            case = f"{side} aliases {output}"
+            print(("ok  " if ok else "FAIL") + f"  {case}: status {result.returncode}")
+            if not ok:
+                failures.append(case)
+
+    total = len(CASES) + 1 + 2 * len(outputs)
     if failures:
-        print(f"{len(failures)} of {len(CASES) + 1} cases failed: {', '.join(failures)}")
+        print(f"{len(failures)} of {total} cases failed: {', '.join(failures)}")
         return 1
-    print(f"all {len(CASES) + 1} cases hold")
+    print(f"all {total} cases hold")
     return 0
 
 
