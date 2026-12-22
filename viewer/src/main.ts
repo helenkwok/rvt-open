@@ -2011,6 +2011,21 @@ function renderScene(glb: Uint8Array): void {
     url,
     (gltf) => {
       currentModel = gltf.scene;
+      // Rooms, Areas and spaces sit under the GLB's `rooms` node, which only
+      // its second scene shows, as Revit's 3D views leave them out. They join
+      // the model here, and the IfcSpace category shows or hides them: hidden
+      // at first, shown when the model draws nothing else.
+      const rooms = gltf.scenes
+        .slice(1)
+        .map((s) => s.children.find((c) => c.name === 'rooms'))
+        .find((r) => r !== undefined);
+      if (rooms) {
+        const drawsOther = currentModel.getObjectsByProperty('isMesh', true).length > 0;
+        currentModel.add(rooms);
+        if (drawsOther) hiddenTypes.add('IFCSPACE');
+        else hiddenTypes.delete('IFCSPACE');
+        renderCategories();
+      }
       inheritIdentity(currentModel);
       // A category hidden before the meshes arrived stays hidden.
       applyCategoryVisibility();
@@ -2033,7 +2048,16 @@ function renderScene(glb: Uint8Array): void {
 }
 
 function frameCamera(obj: THREE.Object3D): void {
-  frameBox(new THREE.Box3().setFromObject(obj));
+  frameBox(drawnBox(obj));
+}
+
+/** The box of what `obj` draws: a hidden category, such as rooms, does not widen it. */
+function drawnBox(obj: THREE.Object3D): THREE.Box3 {
+  const box = new THREE.Box3();
+  obj.traverse((o) => {
+    if (((o as THREE.Mesh).isMesh || (o as THREE.Line).isLine) && isDrawn(o)) box.expandByObject(o, false);
+  });
+  return box;
 }
 
 /** The smallest extent a framed box is treated as having, metres. */
@@ -2053,14 +2077,14 @@ function frameBox(box: THREE.Box3, along?: THREE.Vector3): void {
   const approach = camera.position.clone().sub(controls.target);
   const direction = along
     ? along.clone().normalize()
-    : currentModel && approach.lengthSq() > 0 && !box.equals(new THREE.Box3().setFromObject(currentModel))
+    : currentModel && approach.lengthSq() > 0 && !box.equals(drawnBox(currentModel))
       ? approach.normalize()
       : new THREE.Vector3(1, 0.8, 1).normalize();
   const toPos = center.clone().add(direction.multiplyScalar(dist));
   // Clip planes jump immediately: interpolating them causes visible
   // z-fighting mid-move and carries no information. The far plane
   // keeps the rest of the model in view around a small element.
-  const model = currentModel ? new THREE.Box3().setFromObject(currentModel) : box;
+  const model = currentModel ? drawnBox(currentModel) : box;
   const modelDim = model.isEmpty() ? maxDim : model.getSize(new THREE.Vector3()).length();
   camera.near = maxDim / 100;
   camera.far = Math.max(dist * 10, dist + modelDim * 2);
