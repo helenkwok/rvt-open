@@ -1281,7 +1281,12 @@ fn conforming_strips(
         })
         .filter(|s| s.b[0] - s.a[0] > 1e-12)
         .collect();
-    let at = |s: &Span, u: f64| s.a[1] + (s.b[1] - s.a[1]) * (u - s.a[0]) / (s.b[0] - s.a[0]);
+    // Merging nearby strip breaks can put a side just outside its span.
+    // Extrapolating along a nearly vertical span can then leave the surface.
+    let at = |s: &Span, u: f64| {
+        let u = u.clamp(s.a[0], s.b[0]);
+        s.a[1] + (s.b[1] - s.a[1]) * (u - s.a[0]) / (s.b[0] - s.a[0])
+    };
     let mut uv: Vec<[f64; 2]> = Vec::new();
     let mut tags: Vec<Option<[[f64; 2]; 2]>> = Vec::new();
     let mut tris: Vec<[u32; 3]> = Vec::new();

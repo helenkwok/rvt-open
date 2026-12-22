@@ -227,3 +227,40 @@ fn only_straight_walls_receive_join_trims_and_thickness() {
         }
     }
 }
+
+/// The trim of four of the sixteen trellis members has nearly vertical
+/// spans. Extrapolating a merged strip side beyond one of those spans
+/// used to put its vertex outside the surface and lose the entire mesh.
+#[test]
+fn snowdon_trellis_members_and_parapet_have_whole_saved_meshes() {
+    use rvt::research::{native_document, native_saved_scene};
+
+    let Some(dir) = std::env::var_os("RVT_REVIT2024_SAMPLES_DIR").map(PathBuf::from) else {
+        eprintln!("skipping: RVT_REVIT2024_SAMPLES_DIR is not set");
+        return;
+    };
+    let path = dir.join("Snowdon Towers Sample Architectural.rvt");
+    if !path.exists() {
+        eprintln!("skipping: Snowdon Towers Sample Architectural absent");
+        return;
+    }
+    let mut rf = RevitFile::open(path).expect("open");
+    let options = native_document::Options {
+        selected_ids: (2220542..=2220557).chain([1996153]).collect(),
+        ..Default::default()
+    };
+    let scene = native_saved_scene::extract(&mut rf, &options).expect("saved scene");
+    for id in &options.selected_ids {
+        let element = scene
+            .elements
+            .iter()
+            .find(|e| e.id == *id)
+            .unwrap_or_else(|| panic!("missing element {id}"));
+        assert_eq!(
+            element.status, "decoded_saved_graphics",
+            "{id}: {:?}",
+            element.meshes.diagnostics
+        );
+        assert!(!element.meshes.primitives.is_empty(), "{id}");
+    }
+}
