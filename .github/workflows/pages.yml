@@ -35,7 +35,7 @@ jobs:
       # A failed prebuilt download is built from crates.io instead.
       - id: tools3
         continue-on-error: true
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with: { tool: "wasm-bindgen@${{ env.WB }}" }
       - if: steps.tools3.outcome == 'failure'
         shell: bash
@@ -101,7 +101,7 @@ jobs:
             for (const d of bad) console.log(`::error::local-only demo ${d.file} is in the site`);
             process.exit(bad.length ? 1 : 0);
           '
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with: { path: _site }
 
   deploy:
