@@ -116,23 +116,35 @@ fn increment_schema() -> rvt::research::schema_registry::Registry {
 
 #[test]
 fn a_compacted_local_save_routes_only_matching_stored_rows_to_partition_zero() {
-    use rvt::research::native_index::storage_increments;
+    use rvt::research::native_index::{storage_increments, storage_increments_for_partitions};
 
     let schema = increment_schema();
     // Two central rows, each with greatest episode, total episodes,
     // stored elements and a count of zero versions.
     let central = [2, 1, 2, 3, 0, 4, 5, 2, 0];
-    let read = |local: &[i32]| {
+    let table = |local: &[i32]| {
         let mut bytes = 15_u16.to_le_bytes().to_vec();
         for word in central.iter().chain(local) {
             bytes.extend(word.to_le_bytes());
         }
         bytes.extend([0; 8]); // Empty permutation and stream terminator.
-        storage_increments(&bytes, &schema)
+        bytes
     };
-    assert_eq!(read(&central).unwrap().len(), 2);
+    let zero = String::from("Partitions/0");
+    let other = String::from("Partitions/1");
+    let read = |local: &[i32], names: &[String]| {
+        storage_increments_for_partitions(&table(local), &schema, names)
+    };
+    let both = [zero.clone(), other.clone()];
+    assert_eq!(read(&central, &both).unwrap().len(), 2);
+    let matching = storage_increments(&table(&central), &schema).unwrap();
+    assert_eq!(matching.len(), 2);
     for local in [&[1, 4, 5, 5, 0][..], &[1, 4, 5, 5, 1, -1, 5]] {
-        let rows = read(local).unwrap();
+        // The row alone cannot establish which copy is current.
+        assert!(storage_increments(&table(local), &schema).is_err());
+        assert!(read(local, &both).is_err());
+        assert!(read(local, std::slice::from_ref(&other)).is_err());
+        let rows = read(local, std::slice::from_ref(&zero)).unwrap();
         assert_eq!(rows.len(), 1);
         for episode in 0..=4 {
             assert_eq!(
@@ -149,7 +161,7 @@ fn a_compacted_local_save_routes_only_matching_stored_rows_to_partition_zero() {
         &[1, 4, 5, 5, 1, -1, 3],      // Inconsistent version count.
         &[2, 1, 2, 1, 0, 4, 5, 4, 0], // Two different local rows.
     ] {
-        let error = read(local).unwrap_err();
+        let error = read(local, std::slice::from_ref(&zero)).unwrap_err();
         assert_eq!(
             error.to_string(),
             "global/local increment routing tables differ"

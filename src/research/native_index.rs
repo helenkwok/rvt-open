@@ -20,8 +20,21 @@ pub struct Increment {
     /// Nonempty pairs are accepted only under the single-increment routing invariant.
     pub episode_permutation: Vec<(i64, i64)>,
 }
-/// The increment ordinal is distinct from its greatest modification episode.
+/// Decode matching increment tables without a partition inventory.
+/// Use [`storage_increments_for_partitions`] for compacted local saves.
 pub fn storage_increments(bytes: &[u8], registry: &Registry) -> Result<Vec<Increment>> {
+    storage_increments_for_partitions(bytes, registry, &[])
+}
+
+/// Decode the increment tables against the file's complete list of partition
+/// streams. Only a sole `Partitions/0` can corroborate a compacted local row
+/// when the tables disagree. Otherwise, copies in other partitions could
+/// be mistaken for historical records.
+pub fn storage_increments_for_partitions(
+    bytes: &[u8],
+    registry: &Registry,
+    partitions: &[String],
+) -> Result<Vec<Increment>> {
     let tag =
         le_bytes::u16_at(bytes, 0).ok_or_else(|| anyhow::anyhow!("truncated increment class"))?;
     ensure!(
@@ -48,6 +61,7 @@ pub fn storage_increments(bytes: &[u8], registry: &Registry) -> Result<Vec<Incre
     let mut increments = reconcile_increment_rows(
         &root.fields["m_increments"],
         &root.fields["m_localIncrements"],
+        partitions,
     )?;
     qualify_single_increment_permutation(&mut increments, &root.fields["m_permutation"])?;
     Ok(increments)
@@ -101,6 +115,7 @@ fn qualify_single_increment_permutation(
 fn reconcile_increment_rows(
     global: &crate::graph_value::Fv,
     local: &crate::graph_value::Fv,
+    partitions: &[String],
 ) -> Result<Vec<Increment>> {
     // Global and local stream bookkeeping revisions can differ after a save.
     // Compare routing fields only, allowing for a compacted local save.
@@ -111,7 +126,8 @@ fn reconcile_increment_rows(
     }
     // A workshared local save may keep the central history but store all
     // elements in Partitions/0. Only the local table describes this file.
-    if let ([row], Some(last)) = (local_increments.as_slice(), increments.last())
+    if matches!(partitions, [name] if name == "Partitions/0")
+        && let ([row], Some(last)) = (local_increments.as_slice(), increments.last())
         && row.stored_elements > 0
         && row.greatest_episode == last.greatest_episode
         && row.total_episodes == last.total_episodes
