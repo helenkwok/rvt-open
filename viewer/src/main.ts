@@ -2015,18 +2015,24 @@ function renderScene(glb: Uint8Array): void {
       // its second scene shows, as Revit's 3D views leave them out. They join
       // the model here, and the IfcSpace category shows or hides them: hidden
       // at first, shown when the model draws nothing else.
-      const rooms = gltf.scenes
-        .slice(1)
-        .map((s) => s.children.find((c) => c.name === 'rooms'))
-        .find((r) => r !== undefined);
+      // The rooms node is found by its place, the second root of the scene
+      // "with rooms" ([model, rooms]): the loader renames a node whose name an
+      // element already took.
+      const sceneDefs: Array<{ name?: string }> = gltf.parser.json.scenes ?? [];
+      const withRooms = sceneDefs.findIndex((s) => s.name === 'with rooms');
+      const rooms = withRooms > 0 ? gltf.scenes[withRooms]?.children[1] : undefined;
+      if (rooms) currentModel.add(rooms);
+      inheritIdentity(currentModel);
       if (rooms) {
-        const drawsOther = currentModel.getObjectsByProperty('isMesh', true).length > 0;
-        currentModel.add(rooms);
+        // Whether anything else is drawn, with the categories hidden now.
+        const drawsOther = currentModel.getObjectsByProperty('isMesh', true).some((m) => {
+          const t = (m.userData as { ifcType?: string }).ifcType;
+          return t !== 'IFCSPACE' && !(t !== undefined && hiddenTypes.has(t));
+        });
         if (drawsOther) hiddenTypes.add('IFCSPACE');
         else hiddenTypes.delete('IFCSPACE');
         renderCategories();
       }
-      inheritIdentity(currentModel);
       // A category hidden before the meshes arrived stays hidden.
       applyCategoryVisibility();
       scene.add(currentModel);
@@ -2083,8 +2089,9 @@ function frameBox(box: THREE.Box3, along?: THREE.Vector3): void {
   const toPos = center.clone().add(direction.multiplyScalar(dist));
   // Clip planes jump immediately: interpolating them causes visible
   // z-fighting mid-move and carries no information. The far plane
-  // keeps the rest of the model in view around a small element.
-  const model = currentModel ? drawnBox(currentModel) : box;
+  // keeps the rest of the model in view around a small element, hidden
+  // categories included, so showing one again does not clip it.
+  const model = currentModel ? new THREE.Box3().setFromObject(currentModel) : box;
   const modelDim = model.isEmpty() ? maxDim : model.getSize(new THREE.Vector3()).length();
   camera.near = maxDim / 100;
   camera.far = Math.max(dist * 10, dist + modelDim * 2);
