@@ -259,21 +259,24 @@ fn stripped_stream_reads_what_strip_layout_gaps_gives() {
     ] {
         let stored = make_bytes(len);
         let want = strip_layout_gaps(&stored).into_owned();
-        let mut stream = StrippedStream::new(
-            "Partitions/7",
-            Box::new(Cursor::new(stored)),
-            len as u64,
-        );
+        let mut stream =
+            StrippedStream::new("Partitions/7", Box::new(Cursor::new(stored)), len as u64);
         assert_eq!(stream.len(), want.len() as u64, "length for {len}");
         let mut got = vec![0u8; want.len()];
         stream.read_at(0, &mut got).expect("read whole");
         assert_eq!(got, want, "bytes for {len}");
         let mut one = [0u8; 1];
-        let err = stream.read_at(want.len() as u64, &mut one).expect_err("one past the end");
+        let err = stream
+            .read_at(want.len() as u64, &mut one)
+            .expect_err("one past the end");
         assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
-        let err = stream.read_at(want.len() as u64 + 1, &mut one).expect_err("two past the end");
+        let err = stream
+            .read_at(want.len() as u64 + 1, &mut one)
+            .expect_err("two past the end");
         assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
-        let err = stream.read_at(u64::MAX, &mut one).expect_err("far past the end");
+        let err = stream
+            .read_at(u64::MAX, &mut one)
+            .expect_err("far past the end");
         assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
     }
 }

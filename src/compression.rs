@@ -1291,7 +1291,10 @@ impl StrippedStream {
         // Past the end is an error before anything is read: a stored length
         // that ends inside a block is longer than `len`, and that block is no
         // part of the stream.
-        if at.checked_add(buf.len() as u64).is_none_or(|end| end > self.len) {
+        if at
+            .checked_add(buf.len() as u64)
+            .is_none_or(|end| end > self.len)
+        {
             return Err(std::io::ErrorKind::UnexpectedEof.into());
         }
         let (page, payload, stored) = (DATA_LEN as u64, DATA_LEN, UNIT_LEN as u64);
