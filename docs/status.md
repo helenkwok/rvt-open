@@ -95,6 +95,10 @@ exports of the same file are byte-identical
   family's body, or the record's bounding box.
 - Conduits, conduit fittings and gutters export on every release the
   exporter reads, as their record's box; cable trays do not export.
+- A beam drawn along its line ends where Revit cuts it only on Revit 2023 to
+  2027, and only where the mesh Revit saved for it is one closed piece;
+  otherwise it runs to the end of its line, which can be the centre of the
+  column it meets. A rolled steel section is drawn without its rounded corners.
 - On 2023 files: no geometry beyond each element's box, wall joins and beam
   cuts; no layered or angled joins, design options or IFC export overrides.
 - Extensible Storage ElementIds are not remapped; the default IFC omits

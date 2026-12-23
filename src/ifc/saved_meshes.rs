@@ -59,6 +59,7 @@ use super::export_content::{
     SPACE_OUTLINE_SOURCE_PROPERTY, WALL_BASE_SOURCE_PROPERTY, WALL_TOP_SLOPED_BODY_HEIGHT_SOURCE,
     WALL_TOP_STEPPED_BODY_HEIGHT_SOURCE,
 };
+use super::mesh_beam_ends::{self, BeamMesh, move_ends};
 use super::mesh_volume::{
     BeamQuantities, ColumnQuantities, MESH_LENGTH_REACH, Placed, Prism, all_faces_flat,
     beam_quantities, box_plan_width, closed_mesh_volume, column_quantities, mullion_surface_area,
@@ -75,6 +76,16 @@ use std::num::NonZeroUsize;
 
 /// `BodySource` of a body drawn from the element's saved graphics.
 pub const SAVED_MESH_BODY_SOURCE: &str = "saved_graphics_mesh";
+
+/// The record property that says where a body's ends come from, on a beam drawn
+/// along its line that Revit cut at its joins, or ran on, elsewhere:
+/// [`SAVED_MESH_BODY_SOURCE`].
+pub const BODY_ENDS_SOURCE_PROPERTY: &str = "BodyEndsSource";
+
+/// The releases a beam's ends are taken from its saved mesh on. Saves of 2015 to
+/// 2022, whose reading is experimental, hold such meshes too and keep the ends
+/// of the beam's line.
+const MESH_BEAM_ENDS_REVIT_VERSIONS: std::ops::RangeInclusive<u32> = 2023..=2027;
 
 /// The record-geometry property that says an element of the Roofs category is
 /// written as another entity than `IfcRoof` by its "Export to IFC As" value
@@ -894,6 +905,12 @@ fn attach_batches(
     let kept_ends = rf.mullion_kept_ends();
     // what each beam's mesh gives of its base quantities.
     let mut beams: Vec<(usize, BeamQuantities)> = Vec::new();
+    // how far each beam drawn along its line has to move its ends to be the
+    // beam its mesh shows, cut where it joins other elements.
+    let mut beam_ends: Vec<(usize, [f64; 2])> = Vec::new();
+    let ends_from_mesh = rf
+        .basic_file_info()
+        .is_ok_and(|info| MESH_BEAM_ENDS_REVIT_VERSIONS.contains(&info.version));
     // what each column's mesh gives of its base quantities.
     let mut columns: Vec<(usize, ColumnQuantities)> = Vec::new();
     // the volume of each column's mesh, whatever its faces.
@@ -1054,8 +1071,19 @@ fn attach_batches(
                     {
                         report.candidates += 1;
                         mesh_body = Some([*index]);
-                    } else if let Some(found) = beam_mesh_quantities(&world.primitives) {
-                        beams.push((*index, found));
+                    } else {
+                        let read = ends_from_mesh
+                            .then(|| in_world_oriented(&element.meshes))
+                            .and_then(|turned| mesh_beam_ends::read(entity, &turned.primitives));
+                        if read == Some(BeamMesh::Other) {
+                            report.candidates += 1;
+                            mesh_body = Some([*index]);
+                        } else if let Some(found) = beam_mesh_quantities(&world.primitives) {
+                            beams.push((*index, found));
+                        }
+                        if let Some(BeamMesh::Ends(shifts)) = read {
+                            beam_ends.push((*index, shifts));
+                        }
                     }
                 }
                 if let Some([index]) = column_rectangles.get(&element_id).map(Vec::as_slice)
@@ -1510,6 +1538,7 @@ fn attach_batches(
     follow_mesh_span(model, &moved);
     add_mullion_surface_areas(model, &members);
     add_beam_quantities(model, &mut beams);
+    move_ends(model, &beam_ends);
     add_column_quantities(model, &mut columns);
     add_wall_quantities(model, &wall_quantities);
     add_plate_widths(model, &plate_widths);

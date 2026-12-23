@@ -1098,6 +1098,11 @@ fn property_readers(name: &str, value: &str) -> &'static [&'static str] {
             ec::WALL_END_AT_JOINED_WALLS_BODY_END_SOURCE => WALL_END_READERS,
             _ => &[],
         },
+        // a beam's ends moved to its saved mesh's.
+        super::saved_meshes::BODY_ENDS_SOURCE_PROPERTY => match value {
+            super::saved_meshes::SAVED_MESH_BODY_SOURCE => &["saved_graphics"],
+            _ => &[],
+        },
         // a wall's elevation profile carried on to its end is drawn
         // from the profile's sketch, its lines and its Sketch's curve list.
         // So are the wall's top at the profile's highest point and
