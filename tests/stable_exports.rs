@@ -190,14 +190,7 @@ fn ifcx_diagnostics_are_a_layer_of_their_own() {
     );
     // As rvt-ifc does for IFCX by default: the file's other elements but the
     // types no element uses, and the parameters the exported ones lack.
-    let named_types: std::collections::BTreeSet<u64> = model
-        .element_type_ids
-        .values()
-        .map(|&t| u64::from(t))
-        .collect();
-    let revit_elements =
-        rvt::ifc::ifcx_revit_elements::read(&mut rf, &named_types, model.georeference.as_ref())
-            .unwrap();
+    let revit_elements = rvt::ifc::ifcx_revit_elements::read_for_model(&mut rf, &model).unwrap();
     assert!(!revit_elements.is_empty(), "no other elements read");
     let mut with_unused = graph.clone();
     with_unused.add_revit_elements(&revit_elements, true);

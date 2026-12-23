@@ -682,16 +682,10 @@ fn run(args: Args) -> anyhow::Result<()> {
     // What IFCX carries beyond the IFC4 model, read while the file is open.
     let revit_elements = if args.ifcx.is_some() && !args.no_ifcx_revit_elements {
         rvt::control::stage("revit elements");
-        let named_types: std::collections::BTreeSet<u64> = model
-            .element_type_ids
-            .values()
-            .map(|&t| u64::from(t))
-            .collect();
-        rvt::ifc::ifcx_revit_elements::read(&mut rf, &named_types, model.georeference.as_ref())
-            .unwrap_or_else(|e| {
-                eprintln!("rvt-ifc: warning: IFCX written without the file's other elements: {e}");
-                Vec::new()
-            })
+        rvt::ifc::ifcx_revit_elements::read_for_model(&mut rf, &model).unwrap_or_else(|e| {
+            eprintln!("rvt-ifc: warning: IFCX written without the file's other elements: {e}");
+            Vec::new()
+        })
     } else {
         Vec::new()
     };

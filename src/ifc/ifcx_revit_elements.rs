@@ -65,6 +65,76 @@ pub fn read(
     georeference: Option<&crate::georeference::Georeference>,
 ) -> Result<Vec<RevitElement>> {
     let global_ids = crate::revit_global_ids::revit_global_ids(file)?;
+    read_with(file, global_ids, named_types, georeference)
+}
+
+/// [`read`] for the elements of the file `model` was read from, each with the
+/// GlobalId the model gives it: an element of Revit 2024 and later that stores
+/// a GlobalId has that one in both.
+pub fn read_for_model(file: &mut RevitFile, model: &super::IfcModel) -> Result<Vec<RevitElement>> {
+    let mut global_ids = crate::revit_global_ids::revit_global_ids(file)?;
+    let named_types = model
+        .element_type_ids
+        .values()
+        .map(|&id| u64::from(id))
+        .collect();
+    if file.layout_release()? >= super::STORED_GLOBAL_IDS_FROM {
+        follow_model(&mut global_ids, model);
+    }
+    read_with(file, global_ids, &named_types, model.georeference.as_ref())
+}
+
+/// Give each element of `global_ids` that stores another GlobalId the one
+/// `model` writes for it. An element whose own the model gives to another that
+/// stores it takes the one the writer derives for it or, where the model does
+/// not hold it, one derived from both, so the two stay two nodes.
+fn follow_model(global_ids: &mut BTreeMap<u32, String>, model: &super::IfcModel) {
+    let mut written: BTreeMap<u32, (bool, String)> = BTreeMap::new();
+    for (index, (entity, global_id)) in model
+        .entities
+        .iter()
+        .zip(super::step_writer::building_element_global_ids(model))
+        .enumerate()
+    {
+        if let super::entities::IfcEntity::BuildingElement {
+            type_guid: Some(tag),
+            ..
+        } = entity
+        {
+            if let (Ok(id), Some(global_id)) = (tag.parse(), global_id) {
+                let revits = model.global_ids.elements.contains_key(&index);
+                written.entry(id).or_insert((revits, global_id));
+            }
+        }
+    }
+    let stored: BTreeMap<u32, String> = written
+        .iter()
+        .filter(|(id, (revits, global_id))| {
+            *revits && global_ids.get(id).is_some_and(|own| own != global_id)
+        })
+        .map(|(&id, (_, global_id))| (id, global_id.clone()))
+        .collect();
+    let taken: BTreeSet<&String> = stored.values().collect();
+    for (id, global_id) in global_ids.iter_mut() {
+        if let Some(own) = stored.get(id) {
+            global_id.clone_from(own);
+        } else if taken.contains(global_id) {
+            *global_id = match written.get(id) {
+                Some((_, derived)) => derived.clone(),
+                None => crate::revit_global_ids::hashed_global_id(&format!(
+                    "RevitElement:{id}:{global_id}"
+                )),
+            };
+        }
+    }
+}
+
+fn read_with(
+    file: &mut RevitFile,
+    global_ids: BTreeMap<u32, String>,
+    named_types: &BTreeSet<u64>,
+    georeference: Option<&crate::georeference::Georeference>,
+) -> Result<Vec<RevitElement>> {
     let ids: BTreeSet<u64> = global_ids.keys().map(|&id| u64::from(id)).collect();
     let saved =
         crate::research::native_element_parameters::read_with_records(file, &ids, kept_record)?;

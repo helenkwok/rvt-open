@@ -245,6 +245,17 @@ pub const IFC_EXPORT_PREDEFINEDTYPE: i64 = -1_019_016;
 /// IFC predefined type.
 pub const IFC_EXPORT_PREDEFINEDTYPE_TYPE: i64 = -1_019_017;
 
+/// Autodesk `BuiltInParameter.IFC_GUID`, the GlobalId an element stores.
+pub const IFC_GUID: i64 = crate::revit_global_ids::IFC_GUID_PARAMETER as i64;
+
+/// The four parameters that say what an element exports as.
+const EXPORT_KEYS: [i64; 4] = [
+    IFC_EXPORT_ELEMENT_AS,
+    IFC_EXPORT_PREDEFINEDTYPE,
+    IFC_EXPORT_ELEMENT_TYPE_AS,
+    IFC_EXPORT_PREDEFINEDTYPE_TYPE,
+];
+
 /// Furthest an export parameter entry has to sit past the element-data
 /// header of the element it belongs to. The furthest measured is `0x1ac`,
 /// on `2024_Core_Interior.rvt`.
@@ -261,6 +272,9 @@ pub struct ExportParameters {
     pub type_export_as: Option<String>,
     /// [`IFC_EXPORT_PREDEFINEDTYPE_TYPE`], verbatim (e.g. `"CLADDING"`).
     pub type_predefined_type: Option<String>,
+    /// [`IFC_GUID`], a GlobalId.
+    #[serde(default)]
+    pub global_id: Option<String>,
 }
 
 impl ExportParameters {
@@ -270,6 +284,7 @@ impl ExportParameters {
             IFC_EXPORT_PREDEFINEDTYPE => Some(&mut self.predefined_type),
             IFC_EXPORT_ELEMENT_TYPE_AS => Some(&mut self.type_export_as),
             IFC_EXPORT_PREDEFINEDTYPE_TYPE => Some(&mut self.type_predefined_type),
+            IFC_GUID => Some(&mut self.global_id),
             _ => None,
         }
     }
@@ -326,9 +341,12 @@ fn export_parameter_value(buf: &[u8], at: usize, key: i64) -> Option<String> {
 }
 
 /// `value` when it is shaped as `key` allows: an IFC entity name (`Ifc...`,
-/// no `_`) for the two "export as" keys, an identifier for the predefined
-/// types.
+/// no `_`) for the two "export as" keys, a GlobalId for [`IFC_GUID`], an
+/// identifier for the predefined types.
 fn valid_export_value(key: i64, value: String) -> Option<String> {
+    if key == IFC_GUID {
+        return crate::revit_global_ids::expand_ifc_guid(&value).map(|_| value);
+    }
     let units = value.chars().count();
     if !(1..=MAX_VALUE_CHARS).contains(&units)
         || !value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
@@ -502,16 +520,42 @@ pub fn scan_export_parameters(
     revit_version: u32,
     declared: &BTreeSet<u32>,
 ) -> Result<BTreeMap<u32, ExportParameters>> {
-    const KEYS: [i64; 4] = [
-        IFC_EXPORT_ELEMENT_AS,
-        IFC_EXPORT_PREDEFINEDTYPE,
-        IFC_EXPORT_ELEMENT_TYPE_AS,
-        IFC_EXPORT_PREDEFINEDTYPE_TYPE,
-    ];
+    match scan_stored_parameters(rf, revit_version, declared, &EXPORT_KEYS) {
+        Ok(read) => Ok(read),
+        Err(_) => scan_export_parameters_by_header(rf, revit_version, declared),
+    }
+}
+
+/// The GlobalId each element stores in its own [`IFC_GUID`] parameter, read
+/// as [`scan_export_parameters`] reads the others through the file's own
+/// schema. Revit's exporter can write an element's GlobalId back into the
+/// element, and reads it first on its next export (its `GUIDUtil`,
+/// CLEANROOM.md source 5). For Revit 2024 and later.
+pub fn scan_element_global_ids(
+    rf: &mut RevitFile,
+    revit_version: u32,
+    declared: &BTreeSet<u32>,
+) -> Result<BTreeMap<u32, String>> {
+    let read = scan_stored_parameters(rf, revit_version, declared, &[IFC_GUID])?;
+    Ok(read
+        .into_iter()
+        .filter_map(|(id, parameters)| Some((id, parameters.global_id?)))
+        .collect())
+}
+
+/// The stored string parameters `keys` of every element `declared` holds,
+/// resolved by [`choose_copies`]; an error where the file's schema cannot be
+/// read.
+fn scan_stored_parameters(
+    rf: &mut RevitFile,
+    revit_version: u32,
+    declared: &BTreeSet<u32>,
+    keys: &[i64],
+) -> Result<BTreeMap<u32, ExportParameters>> {
     let mut copies: BTreeMap<(u32, i64), KeyCopies> = BTreeMap::new();
     // Only objects holding one of the keys' bytes are read.
     let width = crate::schema_objects::IdWidth::of_release(revit_version);
-    let patterns: Vec<Vec<u8>> = KEYS
+    let patterns: Vec<Vec<u8>> = keys
         .iter()
         .map(|k| match width {
             crate::schema_objects::IdWidth::Wide => k.to_le_bytes().to_vec(),
@@ -526,7 +570,7 @@ pub fn scan_export_parameters(
             .iter()
             .any(|p| memchr::memmem::find(payload, p).is_some())
     };
-    let read = crate::schema_objects::for_each_object_where(rf, keep, |object| {
+    crate::schema_objects::for_each_object_where(rf, keep, |object| {
         let Some(owner) = object.element().and_then(|id| u32::try_from(id).ok()) else {
             return;
         };
@@ -538,7 +582,7 @@ pub fn scan_export_parameters(
             let crate::schema_objects::ParamValue::String(value) = value else {
                 continue;
             };
-            if !KEYS.contains(&key) {
+            if !keys.contains(&key) {
                 continue;
             }
             let Some(value) = valid_export_value(key, value) else {
@@ -550,10 +594,7 @@ pub fn scan_export_parameters(
                 .entry(partition)
                 .or_insert(Some(value));
         }
-    });
-    if read.is_err() {
-        return scan_export_parameters_by_header(rf, revit_version, declared);
-    }
+    })?;
     Ok(choose_copies(rf, revit_version, &copies))
 }
 

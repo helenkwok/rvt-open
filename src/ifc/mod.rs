@@ -3532,6 +3532,27 @@ fn material_layer_sets_from_layers(
     (sets, usages)
 }
 
+/// The first release whose elements' stored GlobalIds are read.
+const STORED_GLOBAL_IDS_FROM: u32 = 2024;
+
+/// The GlobalId each element of `rf` stores in its own parameters, empty
+/// before Revit 2024.
+fn stored_element_global_ids(rf: &mut crate::RevitFile) -> std::collections::BTreeMap<u32, String> {
+    let Some(release) = rf
+        .layout_release()
+        .ok()
+        .filter(|&release| release >= STORED_GLOBAL_IDS_FROM)
+    else {
+        return Default::default();
+    };
+    let Ok(records) = crate::elem_table::parse_records(rf) else {
+        return Default::default();
+    };
+    let declared = crate::elem_table::declared_ids(&records);
+    crate::partition_ifc_export_overrides::scan_element_global_ids(rf, release, &declared)
+        .unwrap_or_default()
+}
+
 /// Revit's own GlobalIds: for each building element whose `Tag`
 /// is an ElementId the file gives one to, by entity index, and for each
 /// storey whose name is exactly one Level's (Revit keeps Level names
@@ -3589,10 +3610,13 @@ fn revit_model_global_ids(
     if ids.is_empty() {
         return out;
     }
-    let mut seen = std::collections::BTreeSet::new();
+    let mut first: std::collections::BTreeMap<u32, usize> = Default::default();
+    // Revit's exporter reads no stored GlobalId of a curtain wall.
+    let mut curtain_walls: std::collections::BTreeSet<u32> = Default::default();
     for (index, entity) in entities.iter().enumerate() {
         let entities::IfcEntity::BuildingElement {
             type_guid: Some(tag),
+            ifc_type,
             ..
         } = entity
         else {
@@ -3601,11 +3625,37 @@ fn revit_model_global_ids(
         let Ok(id) = tag.parse::<u32>() else {
             continue;
         };
-        if !seen.insert(id) {
-            continue;
+        if ifc_type == "IFCCURTAINWALL" {
+            curtain_walls.insert(id);
         }
-        if let Some(global_id) = ids.get(&id) {
-            out.elements.insert(index, global_id.clone());
+        first.entry(id).or_insert(index);
+    }
+    // An element that stores a GlobalId has that one, unless an element of a
+    // lower id has it: a pipe that is split keeps its parent's in both halves.
+    // One whose own is taken that way has none here, and the writer derives
+    // it. Nor does a stored one stand where the project, a storey or a type
+    // has it.
+    let own_ids = stored_element_global_ids(rf);
+    let types = element_type_ids
+        .values()
+        .chain(file_types.iter().map(|t| &t.id))
+        .chain(element_original_symbols.values())
+        .filter_map(|id| ids.get(id));
+    let above = [&out.project, &out.building, &out.site];
+    let reserved: std::collections::BTreeSet<&String> = types
+        .chain(out.storeys.values())
+        .chain(above.into_iter().flatten())
+        .collect();
+    let mut taken: std::collections::BTreeSet<&str> = Default::default();
+    for (id, index) in &first {
+        let free = |global_id: &&String| !taken.contains(global_id.as_str());
+        let stored = own_ids
+            .get(id)
+            .filter(|own| !curtain_walls.contains(id) && !reserved.contains(own))
+            .filter(free);
+        if let Some(global_id) = stored.or_else(|| ids.get(id).filter(free)) {
+            taken.insert(global_id);
+            out.elements.insert(*index, global_id.clone());
         }
     }
     // A roof's slabs are its sub-elements 2, 3, … in order, as Revit's
