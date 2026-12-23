@@ -883,7 +883,7 @@ jobs:
       - name: Every Daylight analysis on this shard's samples
         working-directory: viewer
         run: |
-          npm install -g pnpm@12.6.0
+          npm install -g pnpm@12.30.1
           pnpm install --frozen-lockfile
           ../tools/ci/retry.sh 3 pnpm exec playwright install --with-deps chromium
           pnpm exec tsc --noEmit && pnpm exec vite build
@@ -961,7 +961,7 @@ jobs:
       - name: Shell, exports (3D PDF included) and the no-network invariant
         working-directory: viewer
         run: |
-          npm install -g pnpm@12.6.0
+          npm install -g pnpm@12.30.1
           pnpm install --frozen-lockfile
           ../tools/ci/retry.sh 3 pnpm exec playwright install --with-deps chromium
           pnpm run build
