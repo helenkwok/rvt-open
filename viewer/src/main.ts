@@ -2011,7 +2011,28 @@ function renderScene(glb: Uint8Array): void {
     url,
     (gltf) => {
       currentModel = gltf.scene;
+      // Rooms, Areas and spaces sit under the GLB's `rooms` node, which only
+      // its second scene shows, as Revit's 3D views leave them out. They join
+      // the model here, and the IfcSpace category shows or hides them: hidden
+      // at first, shown when the model draws nothing else.
+      // The rooms node is found by its place, the second root of the scene
+      // "with rooms" ([model, rooms]): the loader renames a node whose name an
+      // element already took.
+      const sceneDefs: Array<{ name?: string }> = gltf.parser.json.scenes ?? [];
+      const withRooms = sceneDefs.findIndex((s) => s.name === 'with rooms');
+      const rooms = withRooms > 0 ? gltf.scenes[withRooms]?.children[1] : undefined;
+      if (rooms) currentModel.add(rooms);
       inheritIdentity(currentModel);
+      if (rooms) {
+        // Whether anything else is drawn, with the categories hidden now.
+        const drawsOther = currentModel.getObjectsByProperty('isMesh', true).some((m) => {
+          const t = (m.userData as { ifcType?: string }).ifcType;
+          return t !== 'IFCSPACE' && !(t !== undefined && hiddenTypes.has(t));
+        });
+        if (drawsOther) hiddenTypes.add('IFCSPACE');
+        else hiddenTypes.delete('IFCSPACE');
+        renderCategories();
+      }
       // A category hidden before the meshes arrived stays hidden.
       applyCategoryVisibility();
       scene.add(currentModel);
@@ -2033,7 +2054,16 @@ function renderScene(glb: Uint8Array): void {
 }
 
 function frameCamera(obj: THREE.Object3D): void {
-  frameBox(new THREE.Box3().setFromObject(obj));
+  frameBox(drawnBox(obj));
+}
+
+/** The box of what `obj` draws: a hidden category, such as rooms, does not widen it. */
+function drawnBox(obj: THREE.Object3D): THREE.Box3 {
+  const box = new THREE.Box3();
+  obj.traverse((o) => {
+    if (((o as THREE.Mesh).isMesh || (o as THREE.Line).isLine) && isDrawn(o)) box.expandByObject(o, false);
+  });
+  return box;
 }
 
 /** The smallest extent a framed box is treated as having, metres. */
@@ -2053,13 +2083,14 @@ function frameBox(box: THREE.Box3, along?: THREE.Vector3): void {
   const approach = camera.position.clone().sub(controls.target);
   const direction = along
     ? along.clone().normalize()
-    : currentModel && approach.lengthSq() > 0 && !box.equals(new THREE.Box3().setFromObject(currentModel))
+    : currentModel && approach.lengthSq() > 0 && !box.equals(drawnBox(currentModel))
       ? approach.normalize()
       : new THREE.Vector3(1, 0.8, 1).normalize();
   const toPos = center.clone().add(direction.multiplyScalar(dist));
   // Clip planes jump immediately: interpolating them causes visible
   // z-fighting mid-move and carries no information. The far plane
-  // keeps the rest of the model in view around a small element.
+  // keeps the rest of the model in view around a small element, hidden
+  // categories included, so showing one again does not clip it.
   const model = currentModel ? new THREE.Box3().setFromObject(currentModel) : box;
   const modelDim = model.isEmpty() ? maxDim : model.getSize(new THREE.Vector3()).length();
   camera.near = maxDim / 100;
