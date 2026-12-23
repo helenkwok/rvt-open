@@ -121,6 +121,7 @@ real      invert_elevation
 real      is_external
 real      iter_elements_typed       skip=production_iter_elements_tier1,decode_instance_prefer_typed_fails_closed
 real      large_partition_file
+real      landing_soffits
 real      level_names
 real      level_parameters
 real      level_shared_elevation

@@ -33,6 +33,7 @@ use crate::walker::{DecodedElement, InstanceField};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 mod column_quantities;
+mod landing_soffit;
 mod wall_areas;
 mod wall_profile;
 pub(crate) use wall_profile::CUT_MARGIN_FEET;
@@ -2576,6 +2577,9 @@ pub fn append_typed_production_elements(
             );
         }
     }
+    // The underside of a monolithic landing follows the soffits of the flights
+    // that meet it.
+    landing_soffit::rebuild_stair_landings(entities, &parts_by_whole);
     for (whole, parts) in parts_by_whole.into_iter().chain(roof_slabs) {
         entities.push(entities::IfcEntity::Aggregate { whole, parts });
     }
@@ -7167,6 +7171,11 @@ pub const LANDING_TREAD_BODY_SOURCE: &str = "native_landing_tread";
 /// `BodySource` of a monolithic stair landing drawn as its slab, its outline
 /// from its top down its type's thickness.
 pub const LANDING_SLAB_BODY_SOURCE: &str = "partition_landing_slab";
+
+/// `BodySource` of a monolithic landing whose underside follows the soffits of
+/// the two straight flights that meet it; its top, its outline and the rest of
+/// its underside are [`LANDING_SLAB_BODY_SOURCE`]'s.
+pub const JOINED_LANDING_BODY_SOURCE: &str = "native_landing_soffit_join";
 
 /// `BodySource` of a shed roof drawn along its slope.
 pub const ROOF_SLOPE_BODY_SOURCE: &str = "partition_roof_slope";
