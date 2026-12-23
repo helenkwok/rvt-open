@@ -55,7 +55,8 @@ pub(super) fn recover_2023_records(
     // Only a family instance can be nested; a host wall and the doors it
     // hosts name each other too (the class tag, at the same place on
     // 2023).
-    let family_instance = rf.memoised_schema_classes().ok().and_then(|classes| {
+    let schema_classes = rf.memoised_schema_classes().ok();
+    let family_instance = schema_classes.as_ref().and_then(|classes| {
         classes
             .classes
             .iter()
@@ -168,7 +169,9 @@ pub(super) fn recover_2023_records(
     let wall_records: Vec<per::PartitionElementRecord> = out
         .walls
         .iter()
-        .filter_map(|wall| wall.id.and_then(|id| selected.get(&id)).cloned())
+        .filter_map(|wall| wall.id.and_then(|id| selected.get(&id)))
+        .filter(|record| !is_non_straight_wall_class(schema_classes.as_deref(), record.class_tag))
+        .cloned()
         .collect();
     let trims = crate::element_record_wall_joins::join_trims(&wall_records);
     for wall in out.walls.iter_mut() {

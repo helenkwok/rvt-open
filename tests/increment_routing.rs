@@ -64,3 +64,107 @@ fn a_table_that_points_backwards_or_past_its_end_is_refused() {
     // An episode past every increment's range.
     assert!(route_episode(201, &rows, &BTreeSet::from([200])).is_err());
 }
+
+/// Minimal Formats/Latest definitions for the two tables and their rows.
+/// Read the binary fields through the same decoder as a saved project.
+fn increment_schema() -> rvt::research::schema_registry::Registry {
+    let mut bytes = Vec::new();
+    let mut class = |name: &str, fields: &[(&str, u32, Option<u16>)]| {
+        bytes.extend([0; 2]);
+        bytes.extend((name.len() as u16).to_le_bytes());
+        bytes.extend(name.as_bytes());
+        bytes.extend([0; 6]); // No parent, version zero.
+        bytes.extend((fields.len() as u32).to_le_bytes());
+        for (name, descriptor, tag) in fields {
+            bytes.extend((name.len() as u32).to_le_bytes());
+            bytes.extend(name.as_bytes());
+            bytes.extend(descriptor.to_le_bytes());
+            if let Some(tag) = tag {
+                bytes.extend(tag.to_le_bytes());
+            }
+        }
+        bytes.extend([0; 4]);
+    };
+    class("Episode", &[("m_id", 4, None)]);
+    class(
+        "Version",
+        &[
+            ("m_causedByIncrementNumber", 4, None),
+            ("m_totalElements", 4, None),
+        ],
+    );
+    class(
+        "Increment",
+        &[
+            ("m_greatest", 14, Some(12)),
+            ("m_totalEpisodes", 4, None),
+            ("m_totalElements", 4, None),
+            ("m_incrementVersions", 0x500e, Some(13)),
+        ],
+    );
+    class(
+        "DocumentIncrementTable",
+        &[
+            ("m_increments", 0x500e, Some(14)),
+            ("m_localIncrements", 0x500e, Some(14)),
+            ("m_permutation", 0x5004, None),
+        ],
+    );
+    bytes.extend([0; 8]);
+    rvt::research::schema_registry::parse(&bytes).unwrap()
+}
+
+#[test]
+fn a_compacted_local_save_routes_only_matching_stored_rows_to_partition_zero() {
+    use rvt::research::native_index::{storage_increments, storage_increments_for_partitions};
+
+    let schema = increment_schema();
+    // Two central rows, each with greatest episode, total episodes,
+    // stored elements and a count of zero versions.
+    let central = [2, 1, 2, 3, 0, 4, 5, 2, 0];
+    let table = |local: &[i32]| {
+        let mut bytes = 15_u16.to_le_bytes().to_vec();
+        for word in central.iter().chain(local) {
+            bytes.extend(word.to_le_bytes());
+        }
+        bytes.extend([0; 8]); // Empty permutation and stream terminator.
+        bytes
+    };
+    let zero = String::from("Partitions/0");
+    let other = String::from("Partitions/1");
+    let read = |local: &[i32], names: &[String]| {
+        storage_increments_for_partitions(&table(local), &schema, names)
+    };
+    let both = [zero.clone(), other.clone()];
+    assert_eq!(read(&central, &both).unwrap().len(), 2);
+    let matching = storage_increments(&table(&central), &schema).unwrap();
+    assert_eq!(matching.len(), 2);
+    for local in [&[1, 4, 5, 5, 0][..], &[1, 4, 5, 5, 1, -1, 5]] {
+        // The row alone cannot establish which copy is current.
+        assert!(storage_increments(&table(local), &schema).is_err());
+        assert!(read(local, &both).is_err());
+        assert!(read(local, std::slice::from_ref(&other)).is_err());
+        let rows = read(local, std::slice::from_ref(&zero)).unwrap();
+        assert_eq!(rows.len(), 1);
+        for episode in 0..=4 {
+            assert_eq!(
+                route_episode(episode, &rows, &BTreeSet::from([0])).unwrap(),
+                0
+            );
+        }
+    }
+    for local in [
+        &[1, 3, 5, 5, 0][..],         // Different greatest episode.
+        &[1, 4, 6, 5, 0],             // Different episode count.
+        &[1, 4, 5, 0, 0],             // Nothing stored.
+        &[1, 4, 5, 5, 1, 1, 5],       // Redirect.
+        &[1, 4, 5, 5, 1, -1, 3],      // Inconsistent version count.
+        &[2, 1, 2, 1, 0, 4, 5, 4, 0], // Two different local rows.
+    ] {
+        let error = read(local, std::slice::from_ref(&zero)).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "global/local increment routing tables differ"
+        );
+    }
+}

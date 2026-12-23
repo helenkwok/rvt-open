@@ -533,6 +533,7 @@ pub(crate) fn class_names(file: &mut RevitFile) -> Result<Vec<String>> {
 /// routing readers built on it; with it set (the research route,
 /// [`Options::deferred_history_episodes`]) the pointers are read.
 pub(crate) fn read_preamble(file: &mut RevitFile, deferred: bool) -> Result<(Preamble, usize)> {
+    let partitions = file.partition_stream_names();
     let mut global_streams = BTreeMap::new();
     let mut read = |name: &str| -> Result<Vec<u8>> {
         let (bytes, envelope) = read_single_envelope(file, name)?;
@@ -547,8 +548,11 @@ pub(crate) fn read_preamble(file: &mut RevitFile, deferred: bool) -> Result<(Pre
         (native_index::creation_episodes(&history, &registry)?, 0)
     };
     let index = native_index::parse(&read("Global/ElemTable")?, &registry, &episodes)?;
-    let increments =
-        native_index::storage_increments(&read("Global/DocumentIncrementTable")?, &registry)?;
+    let increments = native_index::storage_increments_for_partitions(
+        &read("Global/DocumentIncrementTable")?,
+        &registry,
+        &partitions,
+    )?;
     let es_catalog = read("Global/Latest")
         .and_then(|bytes| crate::native_es_catalog::decode(&bytes, &registry))
         .map_err(|error| format!("{error:#}"));

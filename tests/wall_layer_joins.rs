@@ -173,3 +173,94 @@ fn layered_ends_of_walls_of_different_heights_2024_samples() {
 fn layered_ends_of_walls_of_different_heights_nordic() {
     check("RVT_NORDIC_LCA_DIR", NORDIC);
 }
+
+#[test]
+fn only_straight_walls_receive_join_trims_and_thickness() {
+    use rvt::research::element_record_wall_joins::{WALL_BODY_SOURCE_FIELD, WALL_THICKNESS_FIELD};
+    use rvt::research::partition_element_records as per;
+    use std::collections::BTreeSet;
+
+    let mut schema = Vec::new();
+    let mut records = Vec::new();
+    for (tag, name) in [(12, "SWall"), (13, "FamilyInstance"), (14, "FaceWall")] {
+        schema.extend([0; 2]);
+        schema.extend((name.len() as u16).to_le_bytes());
+        schema.extend(name.as_bytes());
+        schema.extend([0; 14]); // Parent, version, field count and GUID count.
+        records.push(per::PartitionElementRecord {
+            stream: "Partitions/0".into(),
+            offset: 0,
+            element_id: u32::from(tag),
+            flags: 0,
+            builtin_category: per::OST_WALLS,
+            container: per::CONTAINER_NONE,
+            placement_kind: per::PLACEMENT_KIND_INSTANCE,
+            class_tag: tag,
+            bbox_feet: [0., 0., 0., 10., 1., 8.],
+            preceding_reference: None,
+            owner_reference: None,
+            references: vec![],
+            second_references: vec![],
+            id_from_enclosing_record: false,
+            design_option: None,
+        });
+    }
+    let classes = rvt::formats::schema_classes(&schema);
+    assert_eq!(classes.classes.len(), 3);
+    let levels = BTreeSet::new();
+    let without = mvp::wall_instances_from_records(records.clone(), &levels);
+    let walls = mvp::wall_instances_from_records_with_classes(records, &levels, Some(&classes));
+    assert_eq!(walls.len(), 3);
+    for field in [WALL_BODY_SOURCE_FIELD, WALL_THICKNESS_FIELD] {
+        assert!(
+            without
+                .iter()
+                .all(|w| w.fields.iter().any(|(k, _)| k == field))
+        );
+        for wall in &walls {
+            assert_eq!(
+                wall.fields.iter().any(|(k, _)| k == field),
+                wall.id == Some(12),
+                "{field} on {:?}",
+                wall.id
+            );
+        }
+    }
+}
+
+/// The trim of four of the sixteen trellis members has nearly vertical
+/// spans. Extrapolating a merged strip side beyond one of those spans
+/// used to put its vertex outside the surface and lose the entire mesh.
+#[test]
+fn snowdon_trellis_members_and_parapet_have_whole_saved_meshes() {
+    use rvt::research::{native_document, native_saved_scene};
+
+    let Some(dir) = std::env::var_os("RVT_REVIT2024_SAMPLES_DIR").map(PathBuf::from) else {
+        eprintln!("skipping: RVT_REVIT2024_SAMPLES_DIR is not set");
+        return;
+    };
+    let path = dir.join("Snowdon Towers Sample Architectural.rvt");
+    if !path.exists() {
+        eprintln!("skipping: Snowdon Towers Sample Architectural absent");
+        return;
+    }
+    let mut rf = RevitFile::open(path).expect("open");
+    let options = native_document::Options {
+        selected_ids: (2220542..=2220557).chain([1996153]).collect(),
+        ..Default::default()
+    };
+    let scene = native_saved_scene::extract(&mut rf, &options).expect("saved scene");
+    for id in &options.selected_ids {
+        let element = scene
+            .elements
+            .iter()
+            .find(|e| e.id == *id)
+            .unwrap_or_else(|| panic!("missing element {id}"));
+        assert_eq!(
+            element.status, "decoded_saved_graphics",
+            "{id}: {:?}",
+            element.meshes.diagnostics
+        );
+        assert!(!element.meshes.primitives.is_empty(), "{id}");
+    }
+}

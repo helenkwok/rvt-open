@@ -1588,7 +1588,23 @@ pub fn walls_from_partition_category_records(
     else {
         return Ok(Vec::new());
     };
-    Ok(wall_instances_from_records(records, level_ids))
+    let classes = rf.memoised_schema_classes().ok();
+    Ok(wall_instances_from_records_with_classes(
+        records,
+        level_ids,
+        classes.as_deref(),
+    ))
+}
+
+/// A family instance or face wall can use the Walls category without
+/// having a straight wall's rectangular body or constant thickness.
+pub(super) fn is_non_straight_wall_class(
+    classes: Option<&crate::formats::SchemaClasses>,
+    class_tag: u16,
+) -> bool {
+    classes
+        .and_then(|schema| schema.by_tag(class_tag))
+        .is_some_and(|class| matches!(class.name.as_str(), "FamilyInstance" | "FaceWall"))
 }
 
 /// Wall instance selection with the join-trimmed body attached.
@@ -1602,11 +1618,24 @@ pub fn wall_instances_from_records(
     records: Vec<crate::partition_element_records::PartitionElementRecord>,
     level_ids: &BTreeSet<u32>,
 ) -> Vec<DecodedElement> {
+    wall_instances_from_records_with_classes(records, level_ids, None)
+}
+
+/// Like [`wall_instances_from_records`], using the file's schema to keep
+/// family instances and face walls out of the straight-wall join solver.
+pub fn wall_instances_from_records_with_classes(
+    records: Vec<crate::partition_element_records::PartitionElementRecord>,
+    level_ids: &BTreeSet<u32>,
+    classes: Option<&crate::formats::SchemaClasses>,
+) -> Vec<DecodedElement> {
     use crate::element_record_wall_joins as joins;
 
     let selected = select_instance_records(records);
-    let boxes: Vec<crate::partition_element_records::PartitionElementRecord> =
-        selected.values().cloned().collect();
+    let boxes: Vec<_> = selected
+        .values()
+        .filter(|record| !is_non_straight_wall_class(classes, record.class_tag))
+        .cloned()
+        .collect();
     let trims = joins::join_trims(&boxes);
     selected
         .values()
