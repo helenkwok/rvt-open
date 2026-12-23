@@ -32,7 +32,9 @@
 //! and the region less its holes has the area of Revit's own export of the
 //! Area to 1e-9. Every region read here is checked against the circuit's
 //! area and the Area's point, and an Area whose region fails a check has
-//! none (fail closed).
+//! none (fail closed). A plan's graph is read up to [`PLAN_GRAPH_LIMIT`]
+//! values and objects; a larger one is not read, and its Areas have no
+//! region from it.
 
 use crate::RevitFile;
 use crate::graph_value::Fv;
@@ -1226,6 +1228,14 @@ fn record_place(record: &native_document::Record) -> Option<SourcePart> {
     })
 }
 
+/// The most values, and the most objects, one `LevelRoomPlan` graph may hold
+/// for its plan topology to be read. The decoder's default, 100,000, refused
+/// the plan of a Level holding a few hundred Areas, so that every Area of the
+/// scheme on that Level lost the region Revit computed for it; the largest
+/// plan measured holds about 440,000 values. Plan views read their graphs
+/// with the same limit.
+const PLAN_GRAPH_LIMIT: usize = 1_000_000;
+
 /// The region of each of `areas` (Areas' ElementIds) from its plan
 /// topology, or why it has none. An Area whose native records are not read
 /// is left out; the map is empty where the file's native records are not.
@@ -1244,6 +1254,8 @@ pub fn area_regions(
         selected_ids: areas.clone(),
         selected_classes: BTreeSet::from(["LevelRoomPlan".to_string()]),
         releases: native_document::NATIVE_RELEASES,
+        max_graph_values: PLAN_GRAPH_LIMIT,
+        max_graph_objects: PLAN_GRAPH_LIMIT,
         ..native_document::Options::default()
     };
     let read = native_document::extract_graphs(rf, &options, |record| {
