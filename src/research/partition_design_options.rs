@@ -356,9 +356,7 @@ pub fn compute_design_options(rf: &mut RevitFile) -> Result<DesignOptions> {
     };
     // A set list follows `0xFF` x 4 and the `ElementParents` tag.
     let list_marker: [u8; 6] = full_marker[2..].try_into().expect("6 bytes");
-    let declared = crate::elem_table::parse_records(rf)
-        .map(|records| crate::elem_table::declared_ids(&records))
-        .unwrap_or_default();
+    let declared = crate::elem_table::cached_declared_ids(rf).unwrap_or_default();
     let streams = rf.partition_stream_names();
     let mut members: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     let mut add = |out: &mut DesignOptions, set_id: u32, options: Vec<u32>| {
@@ -465,9 +463,8 @@ pub fn scan_non_primary_option_instances(
     if options.sets.is_empty() {
         return Ok(left_out);
     }
-    let declared: BTreeSet<u32> = match crate::elem_table::parse_records(rf) {
-        Ok(records) => crate::elem_table::declared_ids(&records),
-        Err(_) => return Ok(left_out),
+    let Ok(declared) = crate::elem_table::cached_declared_ids(rf) else {
+        return Ok(left_out);
     };
     let categories: Vec<i64> = RECOVERED_CATEGORIES.iter().map(|(c, _)| *c).collect();
     let records = if u32_records {
