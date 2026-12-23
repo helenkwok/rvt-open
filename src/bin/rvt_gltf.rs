@@ -21,7 +21,7 @@
 
 use clap::Parser;
 use rvt::RevitFile;
-use rvt::ifc::gltf::{DisplayOptions, GltfOptions, build_gltf_with, write_glb_to};
+use rvt::ifc::gltf::{DisplayOptions, GltfOptions, bodies_not_cut, build_gltf_with, write_glb_to};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -342,6 +342,12 @@ fn run(cli: &Cli) -> Result<(), Failure> {
             });
         let (mut doc, mut bin) = build_gltf_with(&model, &opts);
         drop(model);
+        let not_cut = bodies_not_cut(&doc);
+        if not_cut > 0 {
+            eprintln!(
+                "rvt-gltf: warning: {not_cut} element(s) drawn whole: cutting their openings out would take more work than one body may"
+            );
+        }
         if opts.meshopt {
             bin = rvt::ifc::meshopt::compress_document(&mut doc, &bin);
         }

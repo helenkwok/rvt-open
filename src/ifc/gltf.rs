@@ -31,6 +31,7 @@
 
 use super::body_geometry::{self, Body, Placement, body_mesh};
 use super::entities::{IfcEntity, PropertyValue};
+use super::opening_voids::{Cut, Openings, Steps, openings_by_host, subtract};
 use super::pbr::PbrMaterial;
 use super::{IfcModel, MaterialInfo};
 use serde::{Deserialize, Serialize};
@@ -768,6 +769,50 @@ fn mesh_hash(mesh: &body_geometry::Mesh) -> u64 {
     h.finish()
 }
 
+/// What the mesh's name ends with where a body is drawn whole because cutting
+/// its openings out would take more work than one body may. A file built to make
+/// a reader work without end has such a body, and the GLB says so rather than
+/// leave the openings out quietly.
+pub const OPENINGS_NOT_CUT: &str = " (openings not cut: past the work limit)";
+
+/// How many elements of `document` are drawn whole for [`OPENINGS_NOT_CUT`].
+pub fn bodies_not_cut(document: &GltfDocument) -> usize {
+    document
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            let name = document.meshes.get(node.mesh?)?.name.as_deref()?;
+            let element = node.extras.as_ref()?.entity_index;
+            name.ends_with(OPENINGS_NOT_CUT).then_some(element)
+        })
+        .collect::<std::collections::BTreeSet<_>>()
+        .len()
+}
+
+/// The name of the mesh of the element `name`, `whole` where its openings are
+/// left in for the work they would take.
+fn drawn_name(name: &str, whole: bool) -> String {
+    format!("{name}{}", if whole { OPENINGS_NOT_CUT } else { "" })
+}
+
+/// An element's layers with `voids` cut out of each, or every layer whole, and
+/// `true`, where one of them is past the work limit.
+fn cut_layers(
+    layers: Vec<body_geometry::Mesh>,
+    voids: &Openings,
+    steps: &Steps,
+) -> (Vec<body_geometry::Mesh>, bool) {
+    let mut cut = Vec::with_capacity(layers.len());
+    for layer in &layers {
+        match subtract(layer, voids, steps) {
+            Cut::Body(mesh) => cut.push(mesh),
+            Cut::Untouched => cut.push(layer.clone()),
+            Cut::Stopped => return (layers, true),
+        }
+    }
+    (cut, false)
+}
+
 /// [`build_gltf`] with `opts`.
 pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, Vec<u8>) {
     let identities = revit_identities(model);
@@ -1137,6 +1182,11 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
     let mut scene_nodes: Vec<usize> = Vec::new();
     // Rooms and spaces kept out of the default scene.
     let mut room_nodes: Vec<usize> = Vec::new();
+    // The openings each element is voided by, cut out of its body: the GLB
+    // has no void relation for a viewer to subtract. A host drawn from Revit's
+    // saved graphics has them cut already and is not among these.
+    let openings = openings_by_host(model);
+    let steps = Steps::new(openings.len());
     for (entity_index, ent) in model.entities.iter().enumerate() {
         let IfcEntity::BuildingElement {
             ifc_type,
@@ -1212,6 +1262,11 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
                 _ => None,
             };
             if let Some(meshes) = meshes {
+                let (meshes, whole) = match openings.get(&entity_index) {
+                    Some(voids) => cut_layers(meshes, voids, &steps),
+                    None => (meshes, false),
+                };
+                let mesh_name = drawn_name(name, whole);
                 for (mesh, band) in meshes.iter().zip(&layers.layers) {
                     let Some(accessors) = push_mesh(&mut doc, &mut bin, mesh, opts) else {
                         continue;
@@ -1251,7 +1306,7 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
                     let mesh_idx = doc.meshes.len();
                     doc.meshes.push(Mesh {
                         primitives,
-                        name: Some(name.clone()),
+                        name: Some(mesh_name.clone()),
                     });
                     let node_idx = doc.nodes.len();
                     doc.nodes.push(Node {
@@ -1271,12 +1326,43 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
                 continue;
             }
         }
+        // The body with its openings cut out, in the element's own frame, or
+        // the body whole where that is past the work limit. Every other body,
+        // one its openings take nothing from included, is drawn as it is
+        // without them: the shared cube, its map's mesh or its shared parts.
+        let mut whole = false;
+        let own_mesh = openings
+            .get(&entity_index)
+            .zip(body)
+            .and_then(|(voids, body)| {
+                let mut mesh = body_mesh(body)?;
+                if representation_map_index.is_some() {
+                    let m = super::instancing::target_of(model, entity_index);
+                    for v in &mut mesh.vertices {
+                        let [x, y, z] = *v;
+                        *v = m.map(|r| r[0] * x + r[1] * y + r[2] * z + r[3]);
+                    }
+                }
+                match subtract(&mesh, voids, &steps) {
+                    Cut::Body(cut) => Some(cut),
+                    Cut::Untouched => None,
+                    Cut::Stopped => {
+                        whole = true;
+                        Some(mesh)
+                    }
+                }
+            });
+        let representation_map_index = if own_mesh.is_some() {
+            &None
+        } else {
+            representation_map_index
+        };
         // a body of several parts (a railing's balusters): its
         // repeated parts are drawn as instances of their symbol meshes, the
         // rest as the element's own mesh.
         let mut pieces: Vec<(usize, super::instancing::Frame)> = Vec::new();
         let multi = super::instancing::drawn_parts(model, entity_index, &usage)
-            .filter(|_| !model.display_bodies.contains_key(&entity_index));
+            .filter(|_| !model.display_bodies.contains_key(&entity_index) && own_mesh.is_none());
         // (accessor pairs with their face material, matrix)
         #[allow(clippy::type_complexity)]
         let drawn: Option<(Vec<(Accessors, Option<usize>)>, [f32; 16])> =
@@ -1294,7 +1380,8 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
             } else {
                 match body {
                     Some(Body::Extrusion(ex))
-                        if ex.profile_override.is_none()
+                        if own_mesh.is_none()
+                            && ex.profile_override.is_none()
                             && [ex.width_feet, ex.depth_feet, ex.height_feet]
                                 .iter()
                                 .all(|v| v.is_finite() && *v > 0.0) =>
@@ -1343,7 +1430,7 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
                             representation_map_index.and_then(|i| shared_meshes.get(&i).cloned());
                         match cached {
                             Some(accessors) => Some((accessors, matrix)),
-                            None => body_mesh(body).and_then(|mesh| {
+                            None => own_mesh.or_else(|| body_mesh(body)).and_then(|mesh| {
                                 let key =
                                     representation_map_index.is_none().then(|| mesh_hash(&mesh));
                                 if let Some(parts) = key.and_then(|k| same_meshes.get(&k)) {
@@ -1508,7 +1595,7 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
                     let mesh_idx = doc.meshes.len();
                     doc.meshes.push(Mesh {
                         primitives,
-                        name: Some(name.clone()),
+                        name: Some(drawn_name(name, whole)),
                     });
                     (Some(mesh_idx), Some(matrix), children)
                 }
