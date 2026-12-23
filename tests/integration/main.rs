@@ -219,6 +219,8 @@ mod ifc_synthetic_structural;
 mod ifcx_writer;
 #[path = "../increment_routing.rs"]
 mod increment_routing;
+#[path = "../inflate_limit_order.rs"]
+mod inflate_limit_order;
 #[path = "../invert_elevation.rs"]
 mod invert_elevation;
 #[path = "../is_external.rs"]
