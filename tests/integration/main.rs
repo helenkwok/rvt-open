@@ -239,6 +239,8 @@ mod level_parameters;
 mod level_shared_elevation;
 #[path = "../links.rs"]
 mod links;
+#[path = "../long_native_records.rs"]
+mod long_native_records;
 #[path = "../material_textures.rs"]
 mod material_textures;
 #[path = "../measure_scorer_names.rs"]

@@ -58,6 +58,7 @@
 #   witness_registry::ifcopenshell_gate_script_is_wired: checks a step of the private CI workflow that the public CI does not have
 
 hardening fuzz_regressions
+hardening long_native_records
 hardening history_hardening
 hardening increment_routing
 hardening skipped_members

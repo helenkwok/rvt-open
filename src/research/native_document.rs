@@ -20,7 +20,9 @@ use std::{
 pub struct ResourceBudget {
     pub max_stream_bytes: u64,
     pub max_group_bytes: usize,
+    /// [`Options::max_graph_values`], as the read was given it.
     pub max_graph_values: usize,
+    /// [`Options::max_graph_objects`], as the read was given it.
     pub max_graph_objects: usize,
 }
 
@@ -36,7 +38,10 @@ pub struct Options {
     pub selected_classes: BTreeSet<String>,
     pub channels: BTreeSet<u64>,
     pub max_group_bytes: usize,
+    /// The most values a record's graph may hold. Left at [`DEFAULT_GRAPH_VALUES`] it is more
+    /// for a longer record.
     pub max_graph_values: usize,
+    /// The most objects, as [`Self::max_graph_values`] is.
     pub max_graph_objects: usize,
     /// When set, only records of these classes are decoded as graphs; every
     /// other selected record is emitted with its Element base prefix alone
@@ -130,6 +135,24 @@ pub struct Options {
 /// default budget has no fixed cap (`usize::MAX`).
 pub const DEFAULT_MAX_GROUP_BYTES: usize = 256 * 1024 * 1024;
 
+/// The default [`Options::max_graph_values`] and [`Options::max_graph_objects`].
+pub const DEFAULT_GRAPH_VALUES: usize = 100_000;
+
+/// The most values, and the most objects, of one record under the default budget.
+const LARGE_GRAPH_VALUES: usize = 1_000_000;
+
+/// The value or object budget of a record of `bytes` bytes. One that a reader sets is kept. The
+/// default grows with the record, by one for each byte, so that a record is read whole whose
+/// history of cuts is long, while a short one made of empty containers can't take a reader
+/// further than before.
+fn graph_budget(requested: usize, bytes: usize) -> usize {
+    if requested == DEFAULT_GRAPH_VALUES {
+        requested.max(bytes.min(LARGE_GRAPH_VALUES))
+    } else {
+        requested
+    }
+}
+
 /// The group budget a read of `file` takes for `requested`. The default
 /// follows the file's inflate limit, so `--large-model`, which raises the
 /// limit, raises the budget with it: a group is part of a partition the read
@@ -169,8 +192,8 @@ impl Default for Options {
             // and the memory check protect against hostile input. Streams are
             // read under the file's own limits.
             max_group_bytes: usize::MAX,
-            max_graph_values: 100_000,
-            max_graph_objects: 100_000,
+            max_graph_values: DEFAULT_GRAPH_VALUES,
+            max_graph_objects: DEFAULT_GRAPH_VALUES,
             graph_classes: None,
             releases: 2023..=2027,
             definition_filter: None,
@@ -1498,11 +1521,6 @@ fn extract_records(
                     }
                     Ok(())
                 })();
-                let limits = native_parameters::GraphLimits {
-                    max_values: options.max_graph_values,
-                    max_objects: options.max_graph_objects,
-                    ..Default::default()
-                };
                 let catalog = summary.extensible_storage_catalog.as_ref();
                 // The pure part of each decode: the graph, its metadata, the
                 // derived identifiers and the body's digest.
@@ -1518,6 +1536,11 @@ fn extract_records(
                         return None;
                     };
                     let id = *id;
+                    let limits = native_parameters::GraphLimits {
+                        max_values: graph_budget(options.max_graph_values, body.len()),
+                        max_objects: graph_budget(options.max_graph_objects, body.len()),
+                        ..Default::default()
+                    };
                     let projected = options
                         .graph_fields
                         .and_then(|fields| fields(class_name.as_deref()?));
