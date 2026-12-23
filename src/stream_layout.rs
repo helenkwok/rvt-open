@@ -31,7 +31,8 @@ pub const UNIT_LEN: usize = DATA_LEN + GAP_LEN;
 ///
 /// Accepts paths shaped like `"Storage/Stream"`, with optional leading `'/'`
 /// characters and an optional leading `"Root Entry/"` prefix. Matching is
-/// case-sensitive.
+/// case-sensitive, except that the partitions storage is also accepted as
+/// `partitions`, since the container finds a stream whatever its case.
 ///
 /// Directly observed past [`DATA_LEN`] bytes in the 15 sample files:
 /// - `Formats/Latest` (15/15 streams, 125,892..=178,347 bytes)
@@ -67,7 +68,7 @@ pub fn uses_chunked_layout(path: &str) -> bool {
     match storage {
         "Formats" => name == "Latest",
         "Global" => true,
-        "Partitions" => name.bytes().all(|b| b.is_ascii_digit()),
+        "Partitions" | "partitions" => name.bytes().all(|b| b.is_ascii_digit()),
         _ => false,
     }
 }

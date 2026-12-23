@@ -73,6 +73,9 @@ def _try(places):
     head = inflater.decompress(_BODY[:first])
     crc, length, hits = zlib.crc32(head), len(head), []
     for place in range(first, last):
+        # A member that has already ended verifies whatever is left out after it.
+        if inflater.eof:
+            break
         for run in range(1, LONGEST + 1):
             branch = inflater.copy()
             try:

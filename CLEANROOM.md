@@ -138,10 +138,14 @@ was relied on for three things:
 - that a last, shorter page is kept whole;
 - which streams are stored in pages.
 
-`tools/re/stored_page_from_bytes.py` now derives all three from the
-bytes of public files: the size by trying millions of layouts blind,
-each checked against the CRC32 and length that a gzip member stores of
-its own data, and the last page and the streams by the same checksums.
+`tools/re/stored_page_from_bytes.py` now derives them from the bytes of
+public files: the size by trying millions of layouts blind, each checked
+against the CRC32 and length that a gzip member stores of its own data,
+and the paged streams by the same checksums. How a last, shorter page
+ends is an observation of its bytes (the tool's `last` check of its
+length and of the block after its data), not something the checksums
+decide: a member whose trailer comes before that block verifies either
+way.
 
 The code is written again too. `src/stream_layout.rs` was written by a
 separate contributor, an AI model in a session of its own, from the

@@ -1288,6 +1288,12 @@ impl StrippedStream {
     /// Fill `buf` with the stripped bytes at `at`; an error past the end.
     pub fn read_at(&mut self, at: u64, buf: &mut [u8]) -> std::io::Result<()> {
         use std::io::{Seek, SeekFrom};
+        // Past the end is an error before anything is read: a stored length
+        // that ends inside a block is longer than `len`, and that block is no
+        // part of the stream.
+        if at.checked_add(buf.len() as u64).is_none_or(|end| end > self.len) {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
         let (page, payload, stored) = (DATA_LEN as u64, DATA_LEN, UNIT_LEN as u64);
         let mut done = 0usize;
         while done < buf.len() {

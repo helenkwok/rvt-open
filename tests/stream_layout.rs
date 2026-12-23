@@ -53,6 +53,7 @@ fn path_classification_handles_prefixes_and_kinds() {
         "Partitions/58",
         "/Partitions/21",
         "Root Entry/Partitions/80",
+        "partitions/189",
     ] {
         assert!(uses_chunked_layout(path), "expected true for {path:?}");
     }
@@ -234,5 +235,45 @@ fn two_functions_agree_around_three_units() {
             assert_eq!(&*cow, in_place.as_slice(), "disagreed at len {len}");
             assert_eq!(in_place.as_slice(), expected, "wrong bytes at len {len}");
         }
+    }
+}
+
+/// `StrippedStream` reads what `strip_layout_gaps` gives, and nothing past it:
+/// a stored length that ends inside a block gives no byte of that block.
+#[test]
+fn stripped_stream_reads_what_strip_layout_gaps_gives() {
+    use rvt::compression::StrippedStream;
+    use std::io::{Cursor, ErrorKind};
+
+    for len in [
+        0,
+        10,
+        DATA_LEN,
+        DATA_LEN + 1,
+        DATA_LEN + 2,
+        UNIT_LEN - 1,
+        UNIT_LEN,
+        UNIT_LEN + 10,
+        UNIT_LEN + DATA_LEN + 5,
+        2 * UNIT_LEN,
+    ] {
+        let stored = make_bytes(len);
+        let want = strip_layout_gaps(&stored).into_owned();
+        let mut stream = StrippedStream::new(
+            "Partitions/7",
+            Box::new(Cursor::new(stored)),
+            len as u64,
+        );
+        assert_eq!(stream.len(), want.len() as u64, "length for {len}");
+        let mut got = vec![0u8; want.len()];
+        stream.read_at(0, &mut got).expect("read whole");
+        assert_eq!(got, want, "bytes for {len}");
+        let mut one = [0u8; 1];
+        let err = stream.read_at(want.len() as u64, &mut one).expect_err("one past the end");
+        assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
+        let err = stream.read_at(want.len() as u64 + 1, &mut one).expect_err("two past the end");
+        assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
+        let err = stream.read_at(u64::MAX, &mut one).expect_err("far past the end");
+        assert_eq!(err.kind(), ErrorKind::UnexpectedEof);
     }
 }
