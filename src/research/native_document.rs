@@ -135,13 +135,15 @@ pub struct Options {
 /// default budget has no fixed cap (`usize::MAX`).
 pub const DEFAULT_MAX_GROUP_BYTES: usize = 256 * 1024 * 1024;
 
-/// The default [`Options::max_graph_values`] and [`Options::max_graph_objects`].
+/// The default [`Options::max_graph_values`] and [`Options::max_graph_objects`]. This value means
+/// the default budget, which grows with the record, also where a caller writes it out; any other
+/// value is a fixed limit, so a caller that wants no record past about 100,000 sets 99,999.
 pub const DEFAULT_GRAPH_VALUES: usize = 100_000;
 
 /// The most values, and the most objects, of one record under the default budget.
 const LARGE_GRAPH_VALUES: usize = 1_000_000;
 
-/// The value or object budget of a record of `bytes` bytes. One that a reader sets is kept. The
+/// The value or object budget of a record of `bytes` bytes. One other than the default is kept. The
 /// default grows with the record, by one for each byte, so that a record is read whole whose
 /// history of cuts is long, while a short one made of empty containers can't take a reader
 /// further than before.

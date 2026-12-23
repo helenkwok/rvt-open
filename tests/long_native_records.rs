@@ -359,7 +359,7 @@ fn a_record_past_its_budget_is_refused_and_the_others_are_read() {
 }
 
 #[test]
-fn a_budget_that_a_reader_sets_is_kept() {
+fn a_budget_other_than_the_default_is_kept() {
     let bodies = [
         bytes_record(1, 40_000),
         bytes_record(2, 60_000),
@@ -373,6 +373,16 @@ fn a_budget_that_a_reader_sets_is_kept() {
     assert_whole(&records[0], 40_000);
     assert_refused(&records[1], "value budget exceeded (50000)");
     assert_refused(&records[2], "container count budget exceeded");
+
+    // The default written out is still the default, which grows; one less is a fixed limit.
+    for (max_graph_values, whole) in [(DEFAULT_GRAPH_VALUES, true), (99_999, false)] {
+        let options = Options {
+            max_graph_values,
+            ..Options::default()
+        };
+        let (records, _) = read(&[bytes_record(1, 200_000)], &options);
+        assert_eq!(records[0].graph.is_some(), whole, "{max_graph_values}");
+    }
 
     let objects = Options {
         max_graph_objects: 1_000,

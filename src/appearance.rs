@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The values one record's graph may hold: 16 times the largest record seen
 /// (a Snowdon Towers asset of about 110,000 values, its swatch one value per
 /// byte). It bounds the decoder's work on any record, as the default budget
-/// of 100,000 does for every other reader.
+/// does for every other reader.
 const GRAPH_VALUES: usize = 2_000_000;
 
 /// The objects and values [`read`] visits for one record. A graph whose
