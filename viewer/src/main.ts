@@ -2007,6 +2007,7 @@ function renderScene(glb: Uint8Array): void {
   const blob = new Blob([glb.buffer as ArrayBuffer], { type: 'model/gltf-binary' });
   const url = URL.createObjectURL(blob);
   const loader = new GLTFLoader();
+  const spacesHidden = hiddenTypes.has('IFCSPACE');
   loader.load(
     url,
     (gltf) => {
@@ -2023,7 +2024,8 @@ function renderScene(glb: Uint8Array): void {
       const rooms = withRooms > 0 ? gltf.scenes[withRooms]?.children[1] : undefined;
       if (rooms) currentModel.add(rooms);
       inheritIdentity(currentModel);
-      if (rooms) {
+      // A tick changed while the meshes were loading is the user's choice.
+      if (rooms && hiddenTypes.has('IFCSPACE') === spacesHidden) {
         // A model made of spaces opens on them, whatever context (site, parking)
         // it also draws; a building opens without them. This counts meshes, not
         // size or area, with the categories hidden now left out: an element of

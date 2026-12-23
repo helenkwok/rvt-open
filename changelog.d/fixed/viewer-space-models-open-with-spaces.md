@@ -3,4 +3,5 @@
   IfcSpace category unticked, so a 577-space model with 9 context meshes
   opened on those 9 alone. The category now starts ticked when the drawn
   rooms, Areas and spaces outnumber the other drawn meshes: that model opens
-  on its 554 drawn spaces, framed. A building model still opens without them.
+  on its 554 drawn spaces, framed. A building model still opens without them,
+  and a change made to the checkbox while the model loads is kept.

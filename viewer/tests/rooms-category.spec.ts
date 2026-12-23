@@ -124,3 +124,30 @@ test('a model with more spaces than other elements opens with them shown and fra
   await fitAll(page);
   expect((await settledShot(page)).equals(opened), 'the spaces were framed').toBe(true);
 });
+
+test('the IfcSpace checkbox keeps a change made while the meshes are loading', async ({ page }) => {
+  test.skip(!fs.existsSync(TINY), 'the tiny rooms model is not staged');
+  test.setTimeout(600_000);
+  await keepOneContextMesh(page);
+  // The page reads the GLB from a blob URL; hold that read until the test lets it go.
+  await page.addInitScript(() => {
+    const held = new Promise<void>((release) => {
+      (window as unknown as { __releaseMeshes: () => void }).__releaseMeshes = release;
+    });
+    const real = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith('blob:')) await held;
+      return real(input, init);
+    };
+  });
+  await openModel(page, TINY);
+  const spaces = page.locator('#categories .category-toggle', { hasText: 'IfcSpace' }).locator('input');
+  // The schedule offers to highlight a type only once its meshes are there.
+  const highlight = page.getByRole('button', { name: /highlight/i });
+  await expect(highlight).toHaveCount(0);
+  await spaces.uncheck();
+  await page.evaluate(() => (window as unknown as { __releaseMeshes: () => void }).__releaseMeshes());
+  await expect(highlight).not.toHaveCount(0);
+  await expect(spaces).not.toBeChecked();
+});
