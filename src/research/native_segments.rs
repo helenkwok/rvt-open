@@ -227,7 +227,7 @@ pub(crate) fn walk_inflated_spans(
             if token == 0 && count == u32::MAX {
                 let tail = &prepared[r.pos..];
                 ensure!(
-                    tail.len() <= crate::compression::REVIT_STORED_PAGE_BYTES,
+                    tail.len() <= crate::stream_layout::UNIT_LEN,
                     "partition opaque terminal exceeds one storage page"
                 );
                 stats.trailing_padding_bytes = tail.iter().take_while(|&&v| v == 0).count();

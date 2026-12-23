@@ -14,9 +14,9 @@
 
 use flate2::{Compression, write::GzEncoder};
 use rvt::compression::{
-    INFLATE_RATIO, InflateLimits, InflatedStream, REVIT_PAGE_CHECKSUM_BYTES,
-    REVIT_PAGE_PAYLOAD_BYTES, for_each_member, inflate_member_at_with_limits,
+    INFLATE_RATIO, InflateLimits, InflatedStream, for_each_member, inflate_member_at_with_limits,
 };
+use rvt::stream_layout::{DATA_LEN, GAP_LEN};
 use std::io::Write;
 
 const MIB: usize = 1024 * 1024;
@@ -40,13 +40,11 @@ fn member(len: usize, mut fill: impl FnMut(&mut [u8])) -> Vec<u8> {
 /// after every full page, the last short page as is. `Partitions/*` names
 /// are stripped of those trailers before inflating, so unpaged bytes under
 fn paged(payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(
-        payload.len() + payload.len() / REVIT_PAGE_PAYLOAD_BYTES * REVIT_PAGE_CHECKSUM_BYTES,
-    );
-    let mut pages = payload.chunks_exact(REVIT_PAGE_PAYLOAD_BYTES);
+    let mut out = Vec::with_capacity(payload.len() + payload.len() / DATA_LEN * GAP_LEN);
+    let mut pages = payload.chunks_exact(DATA_LEN);
     for page in &mut pages {
         out.extend_from_slice(page);
-        out.extend(std::iter::repeat_n(0xA5u8, REVIT_PAGE_CHECKSUM_BYTES));
+        out.extend(std::iter::repeat_n(0xA5u8, GAP_LEN));
     }
     out.extend_from_slice(pages.remainder());
     out

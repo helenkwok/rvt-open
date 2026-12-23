@@ -16,7 +16,7 @@
    9 src/beam_reference_levels.rs
    2 src/builtin_parameters.rs
    5 src/cli.rs
-  11 src/compression.rs
+   5 src/compression.rs
    1 src/control.rs
    2 src/elem_table.rs
    2 src/element_names.rs
@@ -68,4 +68,4 @@
    1 src/research/revit_global_ids.rs
    2 src/research/views.rs
    6 src/schema_objects.rs
-   3 tools/stream_evidence/src/lib.rs
+   1 tools/stream_evidence/src/lib.rs

@@ -65,7 +65,8 @@ All modules build for native targets and for `wasm32-unknown-unknown`, which the
 | Module | What it does |
 |---|---|
 | `reader` | Open any Revit file with `OpenLimits`, enumerate every OLE stream, fetch raw stream bytes, bounded reads |
-| `compression` | Truncated-gzip decode (`inflate_at`, `inflate_at_auto`, `inflate_at_with_limits`) + multi-chunk (`inflate_all_chunks_with_limits`) |
+| `compression` | Gzip decode (`inflate_at`, `inflate_at_auto`, `inflate_at_with_limits`) + multi-chunk (`inflate_all_chunks_with_limits`) |
+| `stream_layout` | Which streams are stored in pages (`uses_chunked_layout`), and their data without the blocks between it (`strip_layout_gaps`) |
 | `basic_file_info` | Version, build tag, GUID, creator path, locale |
 | `part_atom` | Atom XML with Autodesk `partatom` namespace — title, OmniClass, taxonomies |
 | `formats` | Parse `Formats/Latest` with `FieldType` classification (all but 2 or 3 fields per release classified across the 12-release corpus, 2027's flagged fields by their base type) |
@@ -87,7 +88,7 @@ Runtime capabilities:
 
 - Open any Revit file from disk (magic `D0 CF 11 E0 A1 B1 1A E1`)
 - Enumerate every OLE stream; find the version-specific `Partitions/NN`
-- Decompress any stream (truncated-gzip format — standard gzip header, no trailing CRC/ISIZE)
+- Decompress any stream (gzip members, stored in pages where the stream is long)
 - Parse `BasicFileInfo`, `PartAtom`, extract preview PNG
 - Read every tagged class record in `Formats/Latest` with its tag, parent and declared field count
 - Decode a family file's 167-byte `Global/PartitionTable`, including its stable format-identifier GUID

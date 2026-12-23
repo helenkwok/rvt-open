@@ -185,10 +185,10 @@ class RevitFile:
     def read_stream(self, name: str) -> bytes:
         """Raw bytes of the named OLE stream. Accepts either
         ``/Formats/Latest`` or ``Formats/Latest`` (both resolve the
-        same way). Returns compressed bytes on streams that use
-        truncated-gzip framing; most Revit streams use this framing
-        so callers typically want to run the bytes through a
-        ``gzip`` decompressor before parsing.
+        same way). Returns compressed bytes on streams that hold gzip
+        members, as most Revit streams do. A long one is stored in
+        pages with blocks between its data, which a plain ``gzip``
+        decompressor does not leave out.
 
         Raises ``IOError`` when the stream doesn't exist. Use
         ``stream_names()`` to enumerate available streams.

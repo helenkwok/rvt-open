@@ -5,7 +5,7 @@
 //! Synthetic by nature: no shareable real file is this large.
 
 use flate2::{Compression, write::GzEncoder};
-use rvt::compression::{REVIT_PAGE_CHECKSUM_BYTES, REVIT_PAGE_PAYLOAD_BYTES};
+use rvt::stream_layout::{DATA_LEN, GAP_LEN};
 use std::io::Write;
 
 const MIB: usize = 1024 * 1024;
@@ -34,13 +34,11 @@ fn member(len: usize, random: bool, seed: u64) -> Vec<u8> {
 }
 
 fn paged(payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(
-        payload.len() + payload.len() / REVIT_PAGE_PAYLOAD_BYTES * REVIT_PAGE_CHECKSUM_BYTES,
-    );
-    let mut pages = payload.chunks_exact(REVIT_PAGE_PAYLOAD_BYTES);
+    let mut out = Vec::with_capacity(payload.len() + payload.len() / DATA_LEN * GAP_LEN);
+    let mut pages = payload.chunks_exact(DATA_LEN);
     for page in &mut pages {
         out.extend_from_slice(page);
-        out.extend(std::iter::repeat_n(0xA5u8, REVIT_PAGE_CHECKSUM_BYTES));
+        out.extend(std::iter::repeat_n(0xA5u8, GAP_LEN));
     }
     out.extend_from_slice(pages.remainder());
     out
