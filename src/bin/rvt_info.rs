@@ -223,9 +223,12 @@ fn report_one(cli: &Cli, format: Format) -> anyhow::Result<()> {
     let mut rf = RevitFile::open(path)?;
     // Shared with rvt-wasm's `info`.
     let json = if format == Format::Json {
-        Some(rvt::convert::info_json_with_site(
-            &mut rf, cli.redact, cli.site,
-        )?)
+        let (json, warnings) =
+            rvt::convert::info_json_with_warnings(&mut rf, cli.redact, cli.site)?;
+        for warning in &warnings {
+            eprintln!("warning: {warning}");
+        }
+        Some(json)
     } else {
         None
     };
@@ -264,6 +267,15 @@ fn report_one(cli: &Cli, format: Format) -> anyhow::Result<()> {
         .as_ref()
         .and_then(|atom| atom.family_types().ok())
         .filter(|types| !types.is_empty());
+    let family_type_records = if family_types.is_some() {
+        let (types, warnings) = rvt::convert::family_type_records(&mut rf, cli.redact);
+        for warning in &warnings {
+            eprintln!("warning: {warning}");
+        }
+        types
+    } else {
+        None
+    };
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -273,6 +285,7 @@ fn report_one(cli: &Cli, format: Format) -> anyhow::Result<()> {
         &summary,
         document.as_ref(),
         family_types.as_deref(),
+        family_type_records.as_deref(),
         cli.show_classes,
     );
     if cli.site {
@@ -321,6 +334,7 @@ fn print_text(
     s: &rvt::reader::Summary,
     doc: Option<&FileMetadata>,
     family_types: Option<&[rvt::part_atom::FamilyType]>,
+    family_type_records: Option<&[serde_json::Value]>,
     show_classes: bool,
 ) {
     println!("Revit file · {name}");
@@ -409,6 +423,24 @@ fn print_text(
             for t in types {
                 println!("    - {} ({} type parameters)", t.name, t.parameters.len());
             }
+        }
+    }
+
+    if let Some(types) = family_type_records {
+        println!("\nFamily types (from the family's records) ·");
+        for t in types {
+            let name = t["name"].as_str().unwrap_or("(the family's one type)");
+            let count = |key: &str| t[key].as_array().map_or(0, Vec::len);
+            let current = if t["current"] == true {
+                ", current"
+            } else {
+                ""
+            };
+            println!(
+                "  - {name} ({} parameters read, {} not read{current})",
+                count("parameters"),
+                count("unresolved_parameter_ids")
+            );
         }
     }
 

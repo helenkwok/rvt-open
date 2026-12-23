@@ -177,6 +177,8 @@ mod family_blends;
 mod family_form_checks;
 #[path = "../family_instance_ports.rs"]
 mod family_instance_ports;
+#[path = "../family_types.rs"]
+mod family_types;
 #[path = "../family_voids_and_sample_walls.rs"]
 mod family_voids_and_sample_walls;
 #[path = "../field_type_coverage.rs"]

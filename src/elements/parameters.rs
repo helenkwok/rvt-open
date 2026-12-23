@@ -418,6 +418,49 @@ pub fn saved_parameters_lossy(
     }
 }
 
+/// A family file's own types and their parameter values, read from the
+/// family's records (its `FamilyTypeTable`) rather than from the `PartAtom`
+/// text Revit writes at save: one JSON object per type, with its `name`
+/// (null for the one type of a family that has no named type, which Revit
+/// names after the family), whether it is the `current` type the family was
+/// saved with, its `parameters` as `rvt-elements` lists saved parameters
+/// (`docs/schemas/decoded-elements.schema.json`), and the
+/// `unresolved_parameter_ids` of its slots with no definition in the file,
+/// the built-in ones. `None` with no diagnostics for a file that is not a
+/// family of Revit 2015 to 2027; when the records cannot be read, `None` and
+/// a `family-types-unread` warning.
+pub fn family_types_lossy(
+    file: &mut crate::RevitFile,
+) -> crate::parse_mode::Decoded<Option<Vec<serde_json::Value>>> {
+    match crate::native_family_types::read(file) {
+        Ok(read) => crate::parse_mode::Decoded::complete(read.map(|family| {
+            let types = family.types.iter();
+            types
+                .map(|t| {
+                    serde_json::json!({
+                        "name": t.name,
+                        "current": t.current,
+                        "parameters": t
+                            .parameters
+                            .iter()
+                            .filter_map(crate::native_element_parameters::json_entry)
+                            .collect::<Vec<_>>(),
+                        "unresolved_parameter_ids": t.unresolved_parameter_ids,
+                    })
+                })
+                .collect()
+        })),
+        Err(error) => {
+            let mut diagnostics = crate::parse_mode::Diagnostics::default();
+            diagnostics.warn(crate::parse_mode::Warning::new(
+                "family-types-unread",
+                format!("family types not read from the family's records: {error:#}"),
+            ));
+            crate::parse_mode::Decoded::partial(None, diagnostics)
+        }
+    }
+}
+
 fn vector_to_f64_3(components: &[InstanceField]) -> Option<[f64; 3]> {
     if components.len() < 3 {
         return None;
