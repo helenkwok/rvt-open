@@ -37,7 +37,7 @@ Column definitions:
 
 The same releases, with the support-matrix rows that rate their projects and family files, are the `releases` table of [`docs/support-matrix.json`](support-matrix.json), which `tests/support_matrix.rs` pins to `rvt::capability` and the family corpus.
 
-On the 2015 and 2027 sample projects `rvt-info` reads every file, and their elements export experimentally ([`docs/status.md`](status.md)); 2015 has no family in the corpus, so its family-corpus columns are not measured. Before 2015, a public 2014 family is measured, and Revit 2008 to 2014 files open on local closed-source files only, outside the 1.0 range (2015 to 2027) (see the limitations below); after 2027 nothing is. The schema parser and compression path are likely to still work on near-future releases because the truncated-gzip and `Formats/Latest` framing have not changed in a decade, but nothing is claimed outside `[2015, 2027]` beyond that 2014 family.
+On the 2015 and 2027 sample projects `rvt-info` reads every file, and their elements export experimentally ([`docs/status.md`](status.md)); 2015 has no family in the corpus, so its family-corpus columns are not measured. Before 2015, a public 2014 family is measured, and Revit 2008 to 2014 files open on local closed-source files only, outside the 1.0 range (2015 to 2027) (see the limitations below); after 2027 nothing is. The schema parser and compression path are likely to still work on near-future releases because the gzip and `Formats/Latest` framing have not changed in a decade, but nothing is claimed outside `[2015, 2027]` beyond that 2014 family.
 
 ## 2. File type support
 

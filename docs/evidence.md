@@ -32,7 +32,7 @@ The recovery figures on this page compare rvt-open's export with Revit's own IFC
 | Layer | Status | Notes |
 |---|---|---|
 | OLE/CFB container open | ✓ | No Revit required |
-| Truncated-gzip stream decode | ✓ | |
+| Gzip stream decode | ✓ | |
 | `BasicFileInfo` metadata | ✓ | Version, build, GUID, original path, plus the `Key: value` block every release 2016-2027 writes: worksharing state, central model path, last-saved-by user, save counter, single-user-cloud flag (`rvt-info`, `rvt::metadata`) |
 | `PartAtom` XML | ✓ | Title, OmniClass code, taxonomies |
 | Stream preview extraction | ✓ | Clean PNG, wrapper stripped |

@@ -116,6 +116,49 @@ forbidden source, the reviewer:
    source after merging, the commit is reverted, the affected
    code paths are re-derived clean-room by a different
    contributor, and the project posts a correction note.
+   The different contributor can be an AI model in a session of its
+   own that is given neither the source nor the code it replaces and
+   cannot reach them there, as long as what it was given and what it
+   did are on record (adopted 2026-12-23).
+
+## Correction notes
+
+**2026-12-23: how rvt-open knows that streams are stored in pages.**
+The code that left out the blocks between a long stream's data
+(`compression::strip_revit_page_checksums`, its three page constants
+and the functions that said which streams it applied to) came into
+rvt-open with the code rvt-open was derived from. When that code was
+first written, another project's analysis of a third-party library's
+loader was cited for it, and the function had that project's name for
+it. An analysis of a third-party library is not an accepted source, so
+neither it nor code written with it at hand should have come in. It
+was relied on for three things:
+
+- the size of a page, 65,249 bytes of which the last 353 are not data;
+- that a last, shorter page is kept whole;
+- which streams are stored in pages.
+
+`tools/re/stored_page_from_bytes.py` now derives all three from the
+bytes of public files: the size by trying millions of layouts blind,
+each checked against the CRC32 and length that a gzip member stores of
+its own data, and the last page and the streams by the same checksums.
+
+The code is written again too. `src/stream_layout.rs` was written by a
+separate contributor, an AI model in a session of its own, from the
+stored streams of 15 public files and a brief that named no number. It
+was given neither the old code nor its source, it could not read the
+repository, and the record of its steps shows no use of the web. The
+old code was public before then, so it can't be shown that the model
+never met it in training; it says it did not recognise the layout. Its
+brief was written by someone who had read the old code.
+
+The old code is gone. The functions that say when to apply the layout
+(`prepare_stream_for_inflate` and the `inflate_stream_*` functions)
+stay. Releases 0.1.0 and 0.2.0 hold the old code.
+
+Two streams, `Global/History` and `Global/PartitionTable`, are shorter
+than a page in every file measured, so the rule does nothing to them
+and nothing tests it there.
 
 ## Why this matters
 

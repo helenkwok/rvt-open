@@ -391,6 +391,8 @@ mod spatial_property_sets;
 mod spline_profile_steps;
 #[path = "../stable_exports.rs"]
 mod stable_exports;
+#[path = "../stream_layout.rs"]
+mod stream_layout;
 #[path = "../stream_size_guards.rs"]
 mod stream_size_guards;
 #[path = "../streamed_partition.rs"]
