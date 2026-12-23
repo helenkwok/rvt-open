@@ -367,9 +367,15 @@ fn decode_single(prepared: &[u8], offset: usize) -> Result<(Vec<u8>, StreamEnvel
 /// `--large-model` raises). `None` when it is over the limit:
 /// [`RevitFile::read_stream`] names it in [`RevitFile::unread_streams`], and
 /// the rest of the file is still read.
-fn read_partition(file: &mut RevitFile, name: &str) -> Result<Option<Vec<u8>>> {
-    match file.read_prepared_stream(name) {
-        Ok(prepared) => Ok(Some(prepared)),
+fn read_partition(file: &mut RevitFile, name: &str) -> Result<Option<(Vec<u8>, u64)>> {
+    match file.read_stream(name) {
+        Ok(raw) => {
+            let stored_bytes = raw.len() as u64;
+            Ok(Some((
+                compression::prepare_stream_owned(name, raw),
+                stored_bytes,
+            )))
+        }
         Err(crate::Error::TooLarge { .. }) => Ok(None),
         Err(err) => Err(err.into()),
     }
@@ -419,8 +425,9 @@ fn walk_partition(
     requested: usize,
     mut callback: impl FnMut(&GroupSource, &[u8]) -> Result<()>,
 ) -> Result<Option<native_segments::Statistics>> {
-    if let Some(stream) = file.cached_partition(name) {
-        let budget = partition_budget(max_group_bytes, requested, Some(&stream));
+    let mut inflated = file.cached_partition(name);
+    if let Some(stream) = &inflated {
+        let budget = partition_budget(max_group_bytes, requested, Some(stream));
         if let Some(walk) = file.partition_walk(name, budget) {
             for (source, (first, last)) in &walk.groups {
                 let bytes = stream
@@ -431,14 +438,36 @@ fn walk_partition(
             return Ok(Some(walk.stats.clone()));
         }
     }
-    let Some(prepared) = read_partition(file, name)? else {
-        return Ok(None);
+    // A walk that cannot replay group spans still needs the segment framing.
+    // Share a cold read with the inflate and keep the bytes only on demand.
+    let read;
+    let prepared = if let Some(held) = inflated
+        .as_deref()
+        .and_then(compression::InflatedStream::prepared)
+    {
+        held
+    } else {
+        let Some((bytes, stored_bytes)) = read_partition(file, name)? else {
+            return Ok(None);
+        };
+        if inflated.is_none() {
+            inflated = file
+                .inflate_prepared_partition(name, &bytes, stored_bytes)
+                .ok();
+        }
+        if let Some(stream) = &inflated
+            && file.reserve_prepared_bytes(bytes.capacity())
+        {
+            stream.hold_prepared(bytes)
+        } else {
+            read = bytes;
+            read.as_slice()
+        }
     };
-    let inflated = file.inflated_partition(name).ok();
     let budget = partition_budget(max_group_bytes, requested, inflated.as_deref());
     let mut groups = Some(Vec::new());
     let stats = native_segments::walk_inflated_spans(
-        &prepared,
+        prepared,
         inflated.as_deref(),
         registry,
         budget,

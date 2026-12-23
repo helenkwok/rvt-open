@@ -600,6 +600,8 @@ pub struct InflatedStream {
     /// Each member's CRC-32, computed the first time a reader checks it:
     /// every native pass checks the same members.
     crcs: Vec<std::sync::OnceLock<u32>>,
+    /// Segment framing retained from the first native record walk.
+    prepared: std::sync::OnceLock<Vec<u8>>,
 }
 
 /// UTF-16LE "Data generated" of the 220-byte section header's signature text.
@@ -629,7 +631,15 @@ impl InflatedStream {
         limits: InflateLimits,
     ) -> Self {
         let prepared = prepare_stream_for_inflate(stream_name, stored);
-        let data = prepared.as_ref();
+        Self::from_prepared_with_limits(stream_name, &prepared, limits)
+    }
+
+    /// Inflate bytes whose checksum pages have already been stripped.
+    pub(crate) fn from_prepared_with_limits(
+        stream_name: &str,
+        data: &[u8],
+        limits: InflateLimits,
+    ) -> Self {
         let mut out = Self::default();
         let mut skips = SkipTracker::default();
         let mut stopped = false;
@@ -699,6 +709,16 @@ impl InflatedStream {
     /// [`INFLATE_MAX_STREAM_BYTES`] only under opt-in size caps.
     pub fn limit_hit(&self) -> Option<(&'static str, &str)> {
         self.limit_hit.as_ref().map(|(c, m)| (*c, m.as_str()))
+    }
+
+    /// Keep the prepared bytes for later walks that need the framing between members.
+    pub(crate) fn hold_prepared(&self, prepared: Vec<u8>) -> &[u8] {
+        self.prepared.get_or_init(|| prepared)
+    }
+
+    /// The prepared bytes retained by a previous native walk, if any.
+    pub(crate) fn prepared(&self) -> Option<&[u8]> {
+        self.prepared.get().map(Vec::as_slice)
     }
 
     /// The inflated member whose gzip header starts at `offset` of the

@@ -55,6 +55,8 @@ jobs:
           python3 -I tools/ci/unit-test-counts.py ${BASE:+--base "$BASE"}
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
+      - name: Check semver gate listing comparisons
+        run: python3 tests/tools/test_semver_gate_listings.py
   # What the change can affect (tools/ci/change-scope.sh): a pull request of
   # prose alone runs no Rust job, and a push to main of a tree whose pull
   # request already passed the full jobs runs none again. The changelog
