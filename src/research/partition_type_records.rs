@@ -528,8 +528,12 @@ pub fn scan_type_records_multi(
         return Ok(result);
     };
     let mut per_category: Vec<Vec<PartitionTypeRecord>> = vec![Vec::new(); missing.len()];
+    // A partition that could not be read (a memory check can refuse it for
+    // now) leaves the result unmemoised, so a later scan tries it again.
+    let mut every_partition_read = true;
     for stream in rf.partition_stream_names() {
         let Ok(inflated) = rf.inflated_partition(&stream) else {
+            every_partition_read = false;
             continue;
         };
         let found = find_categories_type_records_with_marker(
@@ -544,10 +548,12 @@ pub fn scan_type_records_multi(
         }
     }
     for (category, records) in missing.into_iter().zip(per_category) {
-        rf.cache_type_records(
-            (revit_version, category, declared_hash),
-            std::sync::Arc::new(records.clone()),
-        );
+        if every_partition_read {
+            rf.cache_type_records(
+                (revit_version, category, declared_hash),
+                std::sync::Arc::new(records.clone()),
+            );
+        }
         result.insert(category, records);
     }
     Ok(result)
@@ -578,8 +584,10 @@ pub fn scan_type_records(
         return Ok(Vec::new());
     };
     let mut out = Vec::new();
+    let mut every_partition_read = true;
     for stream in rf.partition_stream_names() {
         let Ok(inflated) = rf.inflated_partition(&stream) else {
+            every_partition_read = false;
             continue;
         };
         out.extend(find_type_records_with_marker(
@@ -590,7 +598,9 @@ pub fn scan_type_records(
             &bbox_marker,
         ));
     }
-    rf.cache_type_records(key, std::sync::Arc::new(out.clone()));
+    if every_partition_read {
+        rf.cache_type_records(key, std::sync::Arc::new(out.clone()));
+    }
     Ok(out)
 }
 
