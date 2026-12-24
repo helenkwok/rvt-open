@@ -60,6 +60,7 @@
 hardening fuzz_regressions
 hardening history_hardening
 hardening increment_routing
+hardening inflate_limit_order
 hardening skipped_members
 hardening stream_layout
 hardening stream_size_guards

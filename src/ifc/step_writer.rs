@@ -1005,10 +1005,11 @@ impl StepWriter<'_> {
     }
 
     fn emit_entity<S: AsRef<str>>(&mut self, id: usize, body: S) {
-        if self.non_finite.is_none() && holds_non_finite(body.as_ref()) {
+        let body = body.as_ref();
+        if self.non_finite.is_none() && holds_non_finite(body) {
             self.non_finite = Some(id);
         }
-        self.out.push_str(&format!("#{id}={};\n", body.as_ref()));
+        let _ = writeln!(self.out, "#{id}={body};");
         if self.out.len() >= SPILL_BYTES {
             self.spill();
         }
@@ -2152,15 +2153,30 @@ impl StepWriter<'_> {
                 face_materials,
                 uvs,
             } => {
-                let points = vertices_feet
-                    .iter()
-                    .map(|[x, y, z]| {
-                        format!("({:.6},{:.6},{:.6})", x * 0.3048, y * 0.3048, z * 0.3048)
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",");
                 let list_id = self.id();
-                self.emit_entity(list_id, format!("IFCCARTESIANPOINTLIST3D(({points}))"));
+                let _ = write!(self.out, "#{list_id}=IFCCARTESIANPOINTLIST3D((");
+                for (i, [x, y, z]) in vertices_feet.iter().enumerate() {
+                    let (xm, ym, zm) = (x * 0.3048, y * 0.3048, z * 0.3048);
+                    if self.non_finite.is_none()
+                        && (!xm.is_finite() || !ym.is_finite() || !zm.is_finite())
+                    {
+                        self.non_finite = Some(list_id);
+                    }
+                    if i > 0 {
+                        self.out.push(',');
+                    }
+                    self.out.push('(');
+                    push_f64_6(&mut self.out, xm);
+                    self.out.push(',');
+                    push_f64_6(&mut self.out, ym);
+                    self.out.push(',');
+                    push_f64_6(&mut self.out, zm);
+                    self.out.push(')');
+                }
+                self.out.push_str("));\n");
+                if self.out.len() >= SPILL_BYTES {
+                    self.spill();
+                }
                 // `CoordIndex` is 1-based; triangles pointing outside the
                 // list are left out rather than written dangling.
                 let count = vertices_feet.len();
@@ -2170,19 +2186,28 @@ impl StepWriter<'_> {
                         [t.0, t.1, t.2].iter().all(|&i| (i as usize) < count)
                     })
                     .collect();
-                let indices = kept
-                    .iter()
-                    .map(|&k| {
-                        let t = &triangles[k];
-                        format!("({},{},{})", t.0 + 1, t.1 + 1, t.2 + 1)
-                    })
-                    .collect::<Vec<_>>()
-                    .join(",");
                 let set_id = self.id();
-                self.emit_entity(
-                    set_id,
-                    format!("IFCTRIANGULATEDFACESET(#{list_id},$,$,({indices}),$)"),
+                let _ = write!(
+                    self.out,
+                    "#{set_id}=IFCTRIANGULATEDFACESET(#{list_id},$,$,("
                 );
+                for (n, &k) in kept.iter().enumerate() {
+                    let t = &triangles[k];
+                    if n > 0 {
+                        self.out.push(',');
+                    }
+                    self.out.push('(');
+                    push_u32(&mut self.out, t.0 + 1);
+                    self.out.push(',');
+                    push_u32(&mut self.out, t.1 + 1);
+                    self.out.push(',');
+                    push_u32(&mut self.out, t.2 + 1);
+                    self.out.push(')');
+                }
+                self.out.push_str("),$);\n");
+                if self.out.len() >= SPILL_BYTES {
+                    self.spill();
+                }
                 self.emit_face_colours(set_id, face_materials, &kept);
                 self.emit_texture_map(set_id, face_materials, &kept, uvs, count);
                 self.emit_part_style(set_id, face_materials);
@@ -6052,6 +6077,54 @@ fn compound_angle(degrees: f64) -> String {
     let millionths = ((((a - d) * 60.0 - m) * 60.0 - sec) * 1e6).trunc();
     let [d, m, sec, millionths] = [d, m, sec, millionths].map(|part| sign * part as i64);
     format!("({d},{m},{sec},{millionths})")
+}
+
+/// Push `n` in base 10 onto `out` without going through `core::fmt`.
+fn push_u32(out: &mut String, mut n: u32) {
+    let mut buf = [0u8; 10];
+    let mut pos = buf.len();
+    loop {
+        pos -= 1;
+        buf[pos] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    if let Ok(s) = std::str::from_utf8(&buf[pos..]) {
+        out.push_str(s);
+    }
+}
+
+/// Push `v` formatted as `{v:.6}` onto `out`, taking a fast integer path when
+/// `v` is finite, within ±100 km, and safely away from a halfway tie so `f64`
+/// scaling error cannot change the last digit; falls back to `write!("{v:.6}")`
+/// otherwise so output is bit-for-bit identical to `std`.
+fn push_f64_6(out: &mut String, v: f64) {
+    let abs = v.abs();
+    if abs < 100_000.0 {
+        let scaled = abs * 1_000_000.0;
+        let frac = scaled - scaled.floor();
+        if (frac - 0.5).abs() > 1e-3 {
+            let rounded = scaled.round() as u64;
+            if v.is_sign_negative() {
+                out.push('-');
+            }
+            push_u32(out, (rounded / 1_000_000) as u32);
+            let mut frac_buf = [b'0'; 7];
+            frac_buf[0] = b'.';
+            let mut f = (rounded % 1_000_000) as u32;
+            for slot in frac_buf[1..].iter_mut().rev() {
+                *slot = b'0' + (f % 10) as u8;
+                f /= 10;
+            }
+            if let Ok(s) = std::str::from_utf8(&frac_buf) {
+                out.push_str(s);
+            }
+            return;
+        }
+    }
+    let _ = write!(out, "{v:.6}");
 }
 
 /// Whether `body`, an entity's attribute list, holds a number formatted from
