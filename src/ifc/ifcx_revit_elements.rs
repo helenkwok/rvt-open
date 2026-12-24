@@ -93,8 +93,9 @@ pub fn read_for_model(file: &mut RevitFile, model: &super::IfcModel) -> Result<V
 /// Revit's that one. An element whose own the model gives to another, or to a
 /// piece of another such as a roof's slab, takes the one the writer derives for
 /// it or, where the model does not hold it, one derived from both, so the two
-/// stay two nodes.
-fn follow_model(global_ids: &mut BTreeMap<u32, String>, model: &super::IfcModel) {
+/// stay two nodes; the latter is one nothing else here has.
+#[doc(hidden)]
+pub fn follow_model(global_ids: &mut BTreeMap<u32, String>, model: &super::IfcModel) {
     let given = super::step_writer::building_element_global_ids(model);
     let mut written: BTreeMap<u32, (bool, &String)> = BTreeMap::new();
     for (index, (entity, global_id)) in model.entities.iter().zip(&given).enumerate() {
@@ -109,16 +110,23 @@ fn follow_model(global_ids: &mut BTreeMap<u32, String>, model: &super::IfcModel)
             }
         }
     }
-    let taken: BTreeSet<&String> = given.iter().flatten().collect();
+    let mut taken: BTreeSet<String> = given.iter().flatten().cloned().collect();
+    let read: BTreeSet<String> = global_ids.values().cloned().collect();
     for (id, global_id) in global_ids.iter_mut() {
         match written.get(id) {
             Some((true, own)) => global_id.clone_from(own),
             _ if !taken.contains(global_id) => {}
             Some((false, derived)) => global_id.clone_from(derived),
             None => {
-                *global_id = crate::revit_global_ids::hashed_global_id(&format!(
-                    "RevitElement:{id}:{global_id}"
-                ));
+                let key = format!("RevitElement:{id}:{global_id}");
+                let mut free = crate::revit_global_ids::hashed_global_id(&key);
+                let mut n = 1;
+                while taken.contains(&free) || read.contains(&free) {
+                    free = crate::revit_global_ids::hashed_global_id(&format!("{key}:{n}"));
+                    n += 1;
+                }
+                taken.insert(free.clone());
+                *global_id = free;
             }
         }
     }

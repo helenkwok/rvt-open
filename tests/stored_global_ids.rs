@@ -465,3 +465,158 @@ fn an_element_whose_global_id_another_has_keeps_its_parameters() {
         assert!(node(&graph, &other.global_id).is_some());
     }
 }
+
+/// The GlobalId on the first line of the IFC4 file that starts `entity`.
+fn written_as(model: &IfcModel, entity: &str) -> String {
+    let step = step_writer::write_step(model);
+    let start = format!("={entity}(");
+    let line = step.lines().find(|l| l.contains(&start)).expect(entity);
+    line.split('\'').nth(1).unwrap().to_string()
+}
+
+/// A view takes another GlobalId where a wall has its own, and another still
+/// where a wall has that one too. The keys are those `follow_model` hashes.
+#[test]
+fn a_replacement_global_id_is_one_nothing_else_has() {
+    let (view, own) = (99, made("the view's"));
+    let first = made(&format!("RevitElement:{view}:{own}"));
+    let second = made(&format!("RevitElement:{view}:{own}:1"));
+    let follow = |walls: &[&String]| {
+        let mut model = IfcModel {
+            entities: (10..)
+                .zip(walls)
+                .map(|(id, _)| element("IFCWALL", id))
+                .collect(),
+            ..IfcModel::default()
+        };
+        for (index, global_id) in walls.iter().enumerate() {
+            model
+                .global_ids
+                .elements
+                .insert(index, (*global_id).clone());
+        }
+        let mut global_ids = BTreeMap::from([(view, own.clone())]);
+        rvt::ifc::ifcx_revit_elements::follow_model(&mut global_ids, &model);
+        global_ids.remove(&view).unwrap()
+    };
+    assert_eq!(follow(&[]), own);
+    assert_eq!(follow(&[&own]), first);
+    assert_eq!(follow(&[&own, &first]), second);
+}
+
+/// A storey with no GlobalId of its Level's, and a project, site and building
+/// with no document history, are written with generated ones, under whichever
+/// namespace the export is given. An element that stores one has another.
+#[test]
+fn an_element_does_not_share_a_generated_spatial_global_id() {
+    for namespace in [None, Some("a namespace of the user's".to_string())] {
+        for entity in ["IFCPROJECT", "IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY"] {
+            let global_ids = RevitGlobalIds {
+                guid_namespace: namespace.clone(),
+                ..RevitGlobalIds::default()
+            };
+            let mut model = model_of(vec![element("IFCWALL", 10)], global_ids, &[]);
+            model.building_storeys = vec![rvt::ifc::Storey {
+                name: "Level 1".into(),
+                elevation_feet: 0.0,
+            }];
+            let spatial = written_as(&model, entity);
+            model.global_ids.elements.insert(0, spatial.clone());
+            assert_eq!(written_as(&model, entity), spatial);
+            assert_ne!(written_as(&model, "IFCWALL"), spatial, "{entity}");
+            assert_one_global_id_each(&model);
+        }
+    }
+}
+
+/// A roof's stored GlobalId is not used where the slab's from it is one that
+/// something else has.
+#[test]
+fn a_roofs_global_id_whose_slab_would_have_anothers_is_not_used() {
+    let own = made("the roof's own");
+    let slab = ids::sub_element_global_id(&own, 2).unwrap();
+    // Split before this, and given its one slab later.
+    for split in [true, false] {
+        let mut entities = vec![element("IFCROOF", 20)];
+        if split {
+            entities.push(element("IFCSLAB", 20));
+            entities.push(IfcEntity::Aggregate {
+                whole: 0,
+                parts: vec![1],
+            });
+        }
+        let global_ids = RevitGlobalIds {
+            project: Some(slab.clone()),
+            ..RevitGlobalIds::default()
+        };
+        let model = model_of(entities, global_ids, &[(20, &own)]);
+        assert_eq!(model.global_ids.elements[&0], made("derived 20"));
+        assert_one_global_id_each(&model);
+    }
+}
+
+/// Walls store the GlobalId a type would be given and the one it would be given
+/// in its place: it has a third, for a room's type, a type of placed elements
+/// and a type none is placed of.
+#[test]
+fn a_type_has_a_global_id_no_element_stores() {
+    let property = |name: &str, value: &str| Property {
+        name: name.into(),
+        value: PropertyValue::Text(value.into()),
+    };
+    let with = |ifc_type: &str, properties: Vec<Property>| {
+        let mut entity = element(ifc_type, 20);
+        if let IfcEntity::BuildingElement { property_set, .. } = &mut entity {
+            *property_set = Some(PropertySet {
+                name: "Set".into(),
+                properties,
+            });
+        }
+        entity
+    };
+    let mut room = with(
+        "IFCSPACE",
+        vec![
+            property("RoomNumber", "101"),
+            property("RoomName", "Office"),
+        ],
+    );
+    // A room is written by its number.
+    if let IfcEntity::BuildingElement { name, .. } = &mut room {
+        *name = "101".into();
+    }
+    let door = with(
+        "IFCDOOR",
+        vec![property("FamilyName", "F"), property("TypeName", "T")],
+    );
+    let file_type = rvt::file_types::FileType {
+        id: 30,
+        class_name: "FamilySymbol".into(),
+        family_symbol: true,
+        builtin_category: -2_000_023,
+        name: Some("T".into()),
+        family_id: None,
+        family_name: Some("F".into()),
+        parameters: BTreeMap::new(),
+    };
+    for (entity, placed, file_types) in [
+        ("IFCSPACETYPE", Some(room), vec![]),
+        ("IFCDOORTYPE", Some(door), vec![]),
+        ("IFCDOORTYPE", None, vec![file_type]),
+    ] {
+        // Each wall stores the GlobalId the type was written with before it.
+        let mut stored: Vec<(u32, String)> = Vec::new();
+        for wall in [10, 11, 12] {
+            let mut entities: Vec<IfcEntity> = placed.clone().into_iter().collect();
+            entities.extend([10, 11, 12].map(|id| element("IFCWALL", id)));
+            let pairs: Vec<(u32, &str)> = stored.iter().map(|(id, g)| (*id, g.as_str())).collect();
+            let mut model = model_of(entities, RevitGlobalIds::default(), &pairs);
+            model.element_type_ids.insert(20, 30);
+            model.file_types = file_types.clone();
+            assert_one_global_id_each(&model);
+            let type_gid = written_as(&model, entity);
+            assert!(stored.iter().all(|(_, g)| *g != type_gid), "{entity}");
+            stored.push((wall, type_gid));
+        }
+    }
+}

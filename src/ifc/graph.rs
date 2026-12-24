@@ -27,7 +27,7 @@ use super::ifcx_writer::{
     v5a_prop, value_of,
 };
 use super::step_writer::{
-    building_element_global_ids, generated_global_id, global_id_seed, project_level_global_id,
+    building_element_global_ids, global_id_seed, project_level_global_id, storey_global_ids,
     type_object_plan,
 };
 use crate::georeference::Georeference;
@@ -1098,7 +1098,6 @@ impl Builder {
     }
 
     fn build(&mut self, model: &IfcModel, options: GraphOptions) {
-        let gid = |key: &[&str]| generated_global_id(model, key);
         // The default namespace keeps the IFCX ids as they were; a user's
         // namespace joins the root, from which the other ids derive.
         let root = match model.global_ids.guid_namespace.as_deref() {
@@ -1151,15 +1150,8 @@ impl Builder {
         };
 
         // Storeys, in the order and with the ids the IFC4 writer gives them.
-        let mut occurrences: BTreeMap<&str, usize> = BTreeMap::new();
         let mut storey_paths = Vec::new();
-        for (i, s) in model.building_storeys.iter().enumerate() {
-            let n = occurrences.entry(s.name.as_str()).or_default();
-            let g = match model.global_ids.storeys.get(&i) {
-                Some(g) => g.clone(),
-                None => gid(&["storey", &s.name, &n.to_string()]),
-            };
-            *n += 1;
+        for (s, g) in model.building_storeys.iter().zip(storey_global_ids(model)) {
             let path = self.guid_path(&g);
             self.child(&building, child_key(&s.name, &path), &path);
             self.class(&path, "IFCBUILDINGSTOREY");

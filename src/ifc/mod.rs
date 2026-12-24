@@ -3695,7 +3695,8 @@ fn revit_model_global_ids(
 /// One whose own is taken that way has none here, and the writer derives it.
 /// Nor does a stored one stand where it is in `reserved` or is one the writers
 /// give the project, the site, the building, a storey, a type, a roof's slab or
-/// a ramp's flight.
+/// a ramp's flight, nor a roof's or ramp's where a slab or the flight would get
+/// one of those of the others.
 #[doc(hidden)]
 pub fn give_element_global_ids(
     out: &mut RevitGlobalIds,
@@ -3760,14 +3761,24 @@ pub fn give_element_global_ids(
     );
     // What a roof's slabs and a ramp's flight get from either GlobalId their
     // whole may have. A roof with no slab yet is given one later.
+    let parts_of = |index: &usize, own: &str| -> Vec<String> {
+        if roofs.contains(index) {
+            let count = slabs.get(index).map_or(1, |parts| parts.len().max(1));
+            (0..count)
+                .filter_map(|k| roof_slab_global_id(own, k))
+                .collect()
+        } else if ramps.contains(index) {
+            vec![ramp_flights::flight_global_id(own)]
+        } else {
+            Vec::new()
+        }
+    };
+    // What has a GlobalId before any part does: a stored one whose part would
+    // have one of these is not used.
+    let owners = reserved.clone();
     for (id, index) in &first {
         for own in [stored.get(id), derived.get(id)].into_iter().flatten() {
-            if roofs.contains(index) {
-                let count = slabs.get(index).map_or(1, |parts| parts.len().max(1));
-                reserved.extend((0..count).filter_map(|k| roof_slab_global_id(own, k)));
-            } else if ramps.contains(index) {
-                reserved.insert(ramp_flights::flight_global_id(own));
-            }
+            reserved.extend(parts_of(index, own));
         }
     }
     let mut taken: std::collections::BTreeSet<&str> = Default::default();
@@ -3776,6 +3787,7 @@ pub fn give_element_global_ids(
         let own = stored
             .get(id)
             .filter(|own| !curtain_walls.contains(id) && !reserved.contains(*own))
+            .filter(|own| parts_of(index, own).iter().all(|g| !owners.contains(g)))
             .filter(free);
         if let Some(global_id) = own.or_else(|| derived.get(id).filter(free)) {
             taken.insert(global_id);
