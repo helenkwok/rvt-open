@@ -343,6 +343,7 @@ schema_step() { # dir step limit drop script args...
     echo "exit $status"
   fi
   rm -f "$out"
+  return "$status"
 }
 
 # C9: the IFC4 schema's view of dir/model.ifc in dir/schema.txt: attribute
@@ -363,11 +364,16 @@ schema() { # dir
       # rules' summary comes back in a file, to follow the validation's.
       # (validation.jsonl is kept for ports_vs_ifc, which a sample has none of,
       # and which measure_sample deletes.)
-      local extras="$1/validation.jsonl $1/schema-rules.part"
+      # The findings are written aside and published only when the validator
+      # exits 0: ports_vs_ifc takes validation.jsonl for the whole result.
+      local part="$1/validation.jsonl.part"
+      local extras="$part $1/schema-rules.part"
       case "$(basename "$1")" in sample-*) extras="$1/schema-rules.part" ;; esac
       echo "validate:"
       CACHE_EXTRA="$extras" schema_step "$1" schema-validate-rules $(( 2 * STEP_TIMEOUT )) '' \
-        "$(dirname "$0")/ifc_validate_summary.py" --both "$1/model.ifc" "$1/validation.jsonl" "$1/schema-rules.part"
+        "$(dirname "$0")/ifc_validate_summary.py" --both "$1/model.ifc" "$part" "$1/schema-rules.part" \
+        && [ -f "$part" ] && mv "$part" "$1/validation.jsonl"
+      rm -f "$part"
       echo "rules:"
       cat "$1/schema-rules.part" 2> /dev/null || true
       rm -f "$1/schema-rules.part"
@@ -453,6 +459,8 @@ model_task() { # name rvt ref task
     schema)
       # A writer path only these models reach, such as the office files'
       # thermal transmittance unit, is checked here.
+      # An earlier run's findings are not this export's.
+      rm -f "$dir/validation.jsonl" "$dir/validation.jsonl.part"
       [ -s "$dir/model.ifc" ] && schema "$dir"
       if [ "$ref" != "-" ] && wanted ports_vs_ifc; then
         extra=()

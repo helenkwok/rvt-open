@@ -130,6 +130,8 @@ def main():
             verdicts["same storey as Revit's"] += 1
         elif on_storey(mine) and mine in copies[key]:
             verdicts["the storey of another of Revit's elements with its Tag"] += 1
+            if verbose:
+                print(f"    {key} {element.is_a()}: {mine} vs Revit's {revit}")
         elif not on_storey(mine):
             verdicts["on no storey; Revit's is " + ("a storey" if on_storey(revit) else "another container")] += 1
         elif not on_storey(revit):
