@@ -6,11 +6,16 @@
 
 use rvt::RevitFile;
 use rvt::appearance::{Appearance, Asset};
+use rvt::reader::OpenLimits;
 use rvt::research::native_parameters::ObjectGraph;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 fn read(name: &str) -> Option<Appearance> {
+    read_with(name, OpenLimits::default())
+}
+
+fn read_with(name: &str, limits: OpenLimits) -> Option<Appearance> {
     let Some(dir) = std::env::var_os("RVT_REVIT2024_SAMPLES_DIR").map(PathBuf::from) else {
         eprintln!("skipping: RVT_REVIT2024_SAMPLES_DIR is not set");
         return None;
@@ -20,7 +25,7 @@ fn read(name: &str) -> Option<Appearance> {
         eprintln!("skipping: {} is not there", path.display());
         return None;
     }
-    let mut rf = RevitFile::open(&path).expect("opens");
+    let mut rf = RevitFile::open_with_limits(&path, limits).expect("opens");
     Some(rvt::appearance::read(&mut rf).expect("reads"))
 }
 
@@ -227,6 +232,86 @@ fn default_graph_budget_reads_every_asset() {
         .expect("extracts");
         assert_eq!(refused, expected, "at {} values", options.max_graph_values);
     }
+}
+
+/// What `unread` lists, as (element id, class).
+fn unread(a: &Appearance) -> Vec<(u64, &str)> {
+    a.unread
+        .iter()
+        .map(|u| (u.element_id, u.class.as_str()))
+        .collect()
+}
+
+/// A file read under a stream limit lists the partitions over it, then the
+/// materials with an older copy in a partition that was read, each once and in
+/// order. Read whole, the same file lists nothing.
+#[test]
+fn partitions_over_the_stream_limit_are_listed_unread() {
+    use crate::long_native_records::{material_record, noise_record, partitioned_file};
+    // `Partitions/2` and `Partitions/10` are over the limit
+    let mut partitions: Vec<Vec<(u32, Vec<u8>)>> = vec![Vec::new(); 12];
+    for (partition, id) in [
+        (0, 1),  // read
+        (0, 2),  // an older copy
+        (2, 2),  // its current record
+        (1, 3),  // routed to a partition without it; a later one may hold it
+        (2, 4),  // no other copy, so nothing says it is a material
+        (0, 5),  // two older copies
+        (1, 5),  //
+        (2, 5),  // its current record
+        (11, 8), // no later partition, so this is its current record
+    ] {
+        partitions[partition].push((id, material_record(id)));
+    }
+    partitions[2].push((6, noise_record(6, 100_000)));
+    partitions[10].push((7, noise_record(7, 100_000)));
+    let file = partitioned_file(&[0, 2, 3, 2, 2, 2, 10, 3], &partitions);
+    let read = |max_stream_bytes: u64| {
+        let limits = OpenLimits {
+            max_stream_bytes,
+            ..OpenLimits::default()
+        };
+        let mut rf = RevitFile::open_bytes_with_limits(file.clone(), limits).expect("opens");
+        rvt::appearance::read(&mut rf).expect("reads")
+    };
+    let materials = |a: &Appearance| -> BTreeSet<u64> {
+        let ids: BTreeSet<u64> = a.materials.iter().map(|m| m.material_id).collect();
+        assert_eq!(ids.len(), a.materials.len(), "each material once");
+        ids
+    };
+
+    let whole = read(OpenLimits::default().max_stream_bytes);
+    assert_eq!(unread(&whole), []);
+    assert_eq!(materials(&whole), [1, 2, 3, 4, 5, 8].into());
+
+    let cut = read(50_000);
+    assert_eq!(materials(&cut), [1, 8].into());
+    assert_eq!(
+        unread(&cut),
+        [
+            (0, "Partitions/2"),
+            (0, "Partitions/10"),
+            (2, ""),
+            (3, ""),
+            (5, ""),
+        ]
+    );
+    assert!(cut.unread.iter().all(|u| u.reason.contains("stream limit")));
+}
+
+/// The same on a real file, whose one partition holds every material.
+#[test]
+fn rac_basic_under_a_stream_limit_lists_its_partition() {
+    let name = "rac_basic_sample_project.rvt";
+    let limits = OpenLimits {
+        max_stream_bytes: 8 << 20,
+        ..OpenLimits::default()
+    };
+    let Some(a) = read_with(name, limits) else {
+        return;
+    };
+    assert!(a.materials.is_empty() && a.assets.is_empty());
+    assert_eq!(unread(&a), [(0, "Partitions/14")]);
 }
 
 /// `rvt-ifc --appearance` and `--ifcx-appearance` write the record and the
@@ -900,7 +985,7 @@ fn ifcx_appearance_layer_writes_the_materials_it_links() {
             .0,
     )
     .expect("JSON");
-    let mut paths: std::collections::BTreeSet<String> = main["data"]
+    let mut paths: BTreeSet<String> = main["data"]
         .as_array()
         .into_iter()
         .chain(Some(data))
