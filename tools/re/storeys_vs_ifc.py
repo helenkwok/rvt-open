@@ -22,11 +22,12 @@ or below (-) Revit's it put them, both storeys ranked in Revit's own list by
 `Elevation`; an rvt-open storey whose name Revit's file does not have counts
 as `not in Revit's`. Counts only: no names or Tags.
 
-`-v` prints the elements whose storeys differ. Revit writes a multistory
-stair and its railings once per storey under one `Tag`; `--any-copy`
-counts a storey equal when it is the storey of any element sharing its
-`Tag`, where the default compares with one of them. Needs IfcOpenShell
-(the version tools/ci/requirements-ifc.txt pins).
+`-v` prints the elements whose storeys differ. Revit writes some elements
+once per storey under one `Tag`: a multistory stair and its railings, and
+every wall and column where the export splits them by level. The default
+compares with one of them, and counts apart an element that is on the storey
+of another; `--any-copy` counts that as equal. Needs IfcOpenShell (the version
+tools/ci/requirements-ifc.txt pins).
 """
 
 import collections
@@ -42,10 +43,8 @@ def tag(entity):
         return None
 
 
-def storeys(model, every=False):
-    """Each element's storey name by Tag, or `<type>` for another container.
-
-    With `every`, the set of storeys of all the elements sharing each Tag."""
+def storeys_by_id(model):
+    """Each element's storey name by instance id, or `<type>` for another container."""
     by_id = {}
     for rel in model.by_type("IfcRelContainedInSpatialStructure"):
         where = rel.RelatingStructure
@@ -58,8 +57,15 @@ def storeys(model, every=False):
             if whole.id() in by_id:
                 for part in rel.RelatedObjects:
                     by_id.setdefault(part.id(), by_id[whole.id()])
+    return by_id
+
+
+def storeys(model, every=False):
+    """Each element's storey name by Tag, or `<type>` for another container.
+
+    With `every`, the set of storeys of all the elements sharing each Tag."""
     out = {}
-    for entity_id, name in by_id.items():
+    for entity_id, name in storeys_by_id(model).items():
         key = tag(model.by_id(entity_id))
         if key:
             if every:
@@ -98,9 +104,9 @@ def main():
     if not 1 <= len(args) <= 2:
         raise SystemExit(__doc__)
     ours = ifcopenshell.open(args[0])
-    our_storeys = storeys(ours)
+    our_storeys = storeys_by_id(ours)
     elements = [e for e in ours.by_type("IfcElement") if not e.is_a("IfcOpeningElement")]
-    missing = collections.Counter(e.is_a() for e in elements if not on_storey(our_storeys.get(tag(e))))
+    missing = collections.Counter(e.is_a() for e in elements if not on_storey(our_storeys.get(e.id())))
     print(f"{len(elements)} elements, {sum(missing.values())} not on a storey")
     for kind, count in missing.most_common():
         print(f"  {count:>5}  {kind}")
@@ -108,6 +114,7 @@ def main():
         return
     revit_model = ifcopenshell.open(args[1])
     theirs = storeys(revit_model, every=any_copy)
+    copies = storeys(revit_model, every=True)
     their_ranks = storey_ranks(revit_model)
     verdicts = collections.Counter()
     differ = collections.Counter()
@@ -116,11 +123,15 @@ def main():
         key = tag(element)
         if key not in theirs:
             continue
-        mine, revit = our_storeys.get(key), theirs[key]
+        mine, revit = our_storeys.get(element.id()), theirs[key]
         if any_copy:
             revit = mine if mine in revit else sorted(revit, key=str)[0]
         if mine == revit:
             verdicts["same storey as Revit's"] += 1
+        elif on_storey(mine) and mine in copies[key]:
+            verdicts["the storey of another of Revit's elements with its Tag"] += 1
+            if verbose:
+                print(f"    {key} {element.is_a()}: {mine} vs Revit's {revit}")
         elif not on_storey(mine):
             verdicts["on no storey; Revit's is " + ("a storey" if on_storey(revit) else "another container")] += 1
         elif not on_storey(revit):
