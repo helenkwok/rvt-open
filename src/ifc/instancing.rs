@@ -228,6 +228,10 @@ pub fn register_parts(
         }
         drawn.push((model.instancing.intern(mesh), target));
     }
+    // A beam's `Axis` is a 2D map beside its Body map (`plan_maps`), so a beam
+    // of several parts keeps them merged, to be drawn through a map as one.
+    let beam = matches!(&model.entities[index], IfcEntity::BuildingElement { ifc_type, .. }
+        if ifc_type == "IFCBEAM");
     if let IfcEntity::BuildingElement { solid_shape, .. } = &mut model.entities[index] {
         *solid_shape = Some(SolidShape::TriangulatedFaceSet {
             vertices_feet: local,
@@ -236,7 +240,9 @@ pub fn register_parts(
             uvs: Vec::new(),
         });
     }
-    model.instancing.instances.insert(index, drawn);
+    if !(beam && drawn.len() > 1) {
+        model.instancing.instances.insert(index, drawn);
+    }
     true
 }
 

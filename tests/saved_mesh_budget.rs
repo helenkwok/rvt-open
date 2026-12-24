@@ -30,12 +30,14 @@ const HOUSES: [(&str, usize, usize); 2] = [
         "ARK_NordicLCA_Housing_Timber_BuildingPermit.rvt",
         // 4 more candidates since a roof its "Export to IFC As" writes as
         // another entity is still a roof for the choice of its body.
-        1095,
+        1097,
         // 18 more since the walk draws the hidden railing instances Revit's
         // export draws (forbidden the targets 53246) and reads elliptic profiles;
         // 4 more since a column whose mesh is a prism of another section than
         // its type's rectangle is drawn from its mesh.
-        1044,
+        // 2 more, and as many candidates, since a beam whose closed mesh has
+        // another section is drawn from it: Revit's extents on both.
+        1046,
     ),
     ("ARK_NordicLCA_Housing_Timber_As-Built.rvt", 1088, 1023),
 ];
