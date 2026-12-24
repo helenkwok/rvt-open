@@ -114,6 +114,7 @@ mod mesh_wall_quantities;
 pub mod meshopt;
 pub(crate) mod multistory_stairs;
 pub mod obj;
+mod opening_voids;
 pub mod pbr;
 pub mod pdf3d;
 pub mod pdf_container;

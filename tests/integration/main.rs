@@ -199,6 +199,8 @@ mod georeference;
 mod gltf_element_alpha;
 #[path = "../gltf_normals.rs"]
 mod gltf_normals;
+#[path = "../gltf_opening_cuts.rs"]
+mod gltf_opening_cuts;
 #[path = "../guid_namespace.rs"]
 mod guid_namespace;
 #[path = "../hermite_surface_faces.rs"]
@@ -273,6 +275,8 @@ mod near_circle_sketch;
 mod nested_instance_sizes;
 #[path = "../old_save_foundations_and_storeys.rs"]
 mod old_save_foundations_and_storeys;
+#[path = "../opening_cut_limits.rs"]
+mod opening_cut_limits;
 #[path = "../parameter_diagnostics.rs"]
 mod parameter_diagnostics;
 #[path = "../partition_record_chain.rs"]

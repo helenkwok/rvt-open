@@ -62,6 +62,7 @@ hardening long_native_records
 hardening history_hardening
 hardening increment_routing
 hardening inflate_limit_order
+hardening opening_cut_limits
 hardening skipped_members
 hardening stream_layout
 hardening stream_size_guards
@@ -217,6 +218,7 @@ real      sheet_listing
 real      links         skip=transmission_data_truncated
 cli       gltf_normals
 real      gltf_element_alpha
+real      gltf_opening_cuts corpus=none,project needs:project=core_interior_walls
 cli       pdf3d_export
 cli       rvt_gltf_progress_cli
 cli       rvt_ifc_diagnostics_cli
