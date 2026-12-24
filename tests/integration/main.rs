@@ -229,6 +229,8 @@ mod is_external;
 mod iter_elements_typed;
 #[path = "../json_schema_contracts.rs"]
 mod json_schema_contracts;
+#[path = "../landing_soffits.rs"]
+mod landing_soffits;
 #[path = "../large_partition_file.rs"]
 mod large_partition_file;
 #[path = "../late_framing_members.rs"]
