@@ -2766,18 +2766,8 @@ impl StepWriter<'_> {
         let mut storey_ids: Vec<usize> = Vec::new();
         let mut storey_placements: Vec<usize> = Vec::new();
         let storeys = model.building_storeys.clone();
-        let mut storey_gids: Vec<String> = Vec::with_capacity(storeys.len());
-        let mut storey_name_counts: HashMap<&str, usize> = HashMap::new();
-        for (storey_index, storey) in storeys.iter().enumerate() {
-            let occurrence = storey_name_counts.entry(storey.name.as_str()).or_default();
-            // The Level's own GlobalId where the file yields it.
-            let storey_gid = model
-                .global_ids
-                .storeys
-                .get(&storey_index)
-                .cloned()
-                .unwrap_or_else(|| gid(&["storey", &storey.name, &occurrence.to_string()]));
-            *occurrence += 1;
+        let storey_gids = storey_global_ids(model);
+        for (storey, storey_gid) in storeys.iter().zip(&storey_gids) {
             let placement_id = self.id();
             self.emit_entity(
                 placement_id,
@@ -2797,7 +2787,6 @@ impl StepWriter<'_> {
                     "IFCBUILDINGSTOREY('{storey_gid}',#{owner_hist},'{name_escaped}',$,$,#{placement_id},$,'{name_escaped}',.ELEMENT.,{elevation_m:.6})",
                 ),
             );
-            storey_gids.push(storey_gid);
             storey_ids.push(id);
             storey_placements.push(placement_id);
         }
@@ -4687,6 +4676,7 @@ impl StepWriter<'_> {
                     .extend(set.properties.iter().cloned());
             }
         }
+        let cutters = global_ids_by_tag(model, &element_gids);
         for entity in &model.entities {
             let super::entities::IfcEntity::WallCutOpening {
                 host,
@@ -4779,12 +4769,14 @@ impl StepWriter<'_> {
                 format!("IFCLOCALPLACEMENT(#{host_placement},#{opening_axis})"),
             );
             let host_gid = el_id_to_gid.get(host_el_id).copied().unwrap_or_default();
-            let opening_gid = match cutter_global_id {
-                Some(cutter) if !host_gid.is_empty() => crate::revit_global_ids::hashed_global_id(
-                    &format!("Opening:{number}Solid:1{host_gid}{cutter}"),
-                ),
-                _ => gid(&["wall-cut-opening", host_gid, tag]),
-            };
+            let opening_gid = wall_cut_opening_global_id(
+                model,
+                host_gid,
+                *number,
+                tag,
+                &cutters,
+                cutter_global_id.as_deref(),
+            );
             let opening_id = self.id();
             self.emit_entity(
                 opening_id,
@@ -6309,6 +6301,23 @@ fn typed_as<'a>(
     }
 }
 
+/// The GlobalId generated from `key`, or, where `used` has it, from `key` and a
+/// number; `used` then has the one returned.
+fn claim_global_id(
+    model: &IfcModel,
+    used: &mut std::collections::BTreeSet<String>,
+    key: &[&str],
+) -> String {
+    let mut id = generated_global_id(model, key);
+    let mut n = 1usize;
+    while !used.insert(id.clone()) {
+        let number = n.to_string();
+        id = generated_global_id(model, &[key, &[number.as_str()]].concat());
+        n += 1;
+    }
+    id
+}
+
 /// Every type object of the model, in the order the STEP writer emits them:
 /// the `Family:Type` ones, then one per room.
 pub(super) fn type_object_plan(
@@ -6588,7 +6597,10 @@ pub(super) fn type_object_plan(
         .collect();
     let type_parameters = |id: u32| parameters_of.get(&id).into_iter().flat_map(|p| p.iter());
     let mut out = Vec::new();
-    let mut used_gids: std::collections::BTreeSet<String> = Default::default();
+    // An element may store the GlobalId Revit gives a type: the type gets
+    // another then.
+    let mut used_gids: std::collections::BTreeSet<String> =
+        element_gids.iter().flatten().cloned().collect();
     for (index, group) in type_groups.into_iter().enumerate() {
         let TypeGroup {
             type_id,
@@ -6648,9 +6660,8 @@ pub(super) fn type_object_plan(
                 if used_gids.insert(fallback.clone()) {
                     fallback
                 } else {
-                    let keyed = gid(&["type", &entity_name, &tag, &index.to_string()]);
-                    used_gids.insert(keyed.clone());
-                    keyed
+                    let key = ["type", &entity_name, &tag, &index.to_string()];
+                    claim_global_id(model, &mut used_gids, &key)
                 }
             }
         };
@@ -6838,7 +6849,9 @@ pub(super) fn type_object_plan(
             .get(&ft.id)
             .filter(|g| used_gids.insert((*g).clone()))
             .cloned()
-            .unwrap_or_else(|| gid(&["type", &entity_name, &tag]));
+            .unwrap_or_else(|| {
+                claim_global_id(model, &mut used_gids, &["type", &entity_name, &tag])
+            });
         let text = |name: &str, value: String| super::entities::Property {
             name: name.into(),
             value: super::entities::PropertyValue::Text(value),
@@ -6923,7 +6936,7 @@ pub(super) fn type_object_plan(
         let type_gid =
             crate::revit_global_ids::sub_element_global_id(space_gid, super::INSTANCE_AS_TYPE)
                 .filter(|global_id| used_gids.insert(global_id.clone()))
-                .unwrap_or_else(|| gid(&["space-type", tag]));
+                .unwrap_or_else(|| claim_global_id(model, &mut used_gids, &["space-type", tag]));
         out.push(TypeObjectPlan {
             occurrence: "IFCSPACE".into(),
             entity: "IFCSPACETYPE".into(),
@@ -6948,16 +6961,42 @@ pub(super) fn type_object_plan(
 /// 22-character form. It depends on nothing about the entity's position in
 /// the file, so it survives changes elsewhere in the model, and the
 /// namespace keeps it apart from GlobalIds other tools derive.
+/// Each storey's GlobalId, by index into `model.building_storeys`: the Level's
+/// own where the file yields it, otherwise generated.
+pub(super) fn storey_global_ids(model: &IfcModel) -> Vec<String> {
+    let mut names: HashMap<&str, usize> = HashMap::new();
+    model
+        .building_storeys
+        .iter()
+        .enumerate()
+        .map(|(index, storey)| {
+            let n = names.entry(storey.name.as_str()).or_default();
+            let generated =
+                || generated_global_id(model, &["storey", &storey.name, &n.to_string()]);
+            let id = model.global_ids.storeys.get(&index).cloned();
+            let id = id.unwrap_or_else(generated);
+            *n += 1;
+            id
+        })
+        .collect()
+}
+
 /// Each building element's GlobalId, by index into `model.entities`:
 /// Revit's own where the file yields it, otherwise derived from the
-/// element's Tag and which of the entities sharing it this is. Shared by the
-/// STEP and IFCX writers so both name an element alike.
+/// element's Tag and which of the entities sharing it this is. So too where
+/// Revit's is one the project, the site, the building or a storey is written
+/// with. Shared by the STEP and IFCX writers so both name an element alike.
 pub(super) fn building_element_global_ids(model: &IfcModel) -> Vec<Option<String>> {
     let seed = global_id_seed(model);
     let ns = guid_namespace(model);
     let gid = |key: &[&str]| stable_guid(ns, seed, key);
     let mut element_gids: Vec<Option<String>> = vec![None; model.entities.len()];
     let mut element_counts: HashMap<(&str, &str, &str), usize> = HashMap::new();
+    let spatial: std::collections::BTreeSet<String> = ["project", "site", "building"]
+        .map(|kind| project_level_global_id(model, kind))
+        .into_iter()
+        .chain(storey_global_ids(model))
+        .collect();
     for (entity_idx, entity) in model.entities.iter().enumerate() {
         let super::entities::IfcEntity::BuildingElement {
             ifc_type,
@@ -6977,6 +7016,7 @@ pub(super) fn building_element_global_ids(model: &IfcModel) -> Vec<Option<String
             .global_ids
             .elements
             .get(&entity_idx)
+            .filter(|own| !spatial.contains(*own))
             .cloned()
             .unwrap_or_else(|| gid(&[key.0, key.1, key.2, &occurrence.to_string()]));
         *occurrence += 1;
@@ -6985,13 +7025,65 @@ pub(super) fn building_element_global_ids(model: &IfcModel) -> Vec<Option<String
     element_gids
 }
 
+/// The GlobalId each element of `model` is written with, by its Tag, and
+/// whether it is Revit's; `element_gids` are [`building_element_global_ids`].
+/// An element's first entity is the element: its further pieces have GlobalIds
+/// of their own.
+pub(super) fn global_ids_by_tag<'a>(
+    model: &'a IfcModel,
+    element_gids: &'a [Option<String>],
+) -> HashMap<&'a str, (bool, &'a str)> {
+    let mut out = HashMap::new();
+    for (index, (entity, global_id)) in model.entities.iter().zip(element_gids).enumerate() {
+        if let (
+            super::entities::IfcEntity::BuildingElement {
+                type_guid: Some(tag),
+                ..
+            },
+            Some(global_id),
+        ) = (entity, global_id)
+        {
+            let revits = model.global_ids.elements.contains_key(&index);
+            out.entry(tag.as_str())
+                .or_insert((revits, global_id.as_str()));
+        }
+    }
+    out
+}
+
+/// The GlobalId of the `number`th opening cut in the wall whose own is `host`,
+/// hashed as Revit's exporter does with that of the element cutting it: the one
+/// it is written with in `cutters` ([`global_ids_by_tag`]) or, where it is not
+/// exported, `cached`, the one Revit derives for it. Where Revit gives it none
+/// the opening's is generated from the cutter's Tag.
+fn wall_cut_opening_global_id(
+    model: &IfcModel,
+    host: &str,
+    number: u32,
+    tag: &str,
+    cutters: &HashMap<&str, (bool, &str)>,
+    cached: Option<&str>,
+) -> String {
+    let cutter = match cutters.get(tag) {
+        Some(&(revits, global_id)) if revits || cached.is_some() => Some(global_id),
+        _ => cached,
+    };
+    match cutter {
+        Some(cutter) if !host.is_empty() => crate::revit_global_ids::hashed_global_id(&format!(
+            "Opening:{number}Solid:1{host}{cutter}"
+        )),
+        _ => generated_global_id(model, &["wall-cut-opening", host, tag]),
+    }
+}
+
 /// The GlobalId the STEP writer gives the `IfcOpeningElement` of an opening
 /// entity, as it makes it below; `element_gids` are
-/// [`building_element_global_ids`]. `None` for any other entity or a host with
-/// no GlobalId.
+/// [`building_element_global_ids`] and `cutters` [`global_ids_by_tag`]. `None`
+/// for any other entity or a host with no GlobalId.
 pub(super) fn opening_global_id(
     model: &IfcModel,
     element_gids: &[Option<String>],
+    cutters: &HashMap<&str, (bool, &str)>,
     entity: &super::entities::IfcEntity,
 ) -> Option<String> {
     use super::entities::IfcEntity;
@@ -7014,12 +7106,14 @@ pub(super) fn opening_global_id(
             number,
             cutter_global_id,
             ..
-        } => match cutter_global_id {
-            Some(cutter) => crate::revit_global_ids::hashed_global_id(&format!(
-                "Opening:{number}Solid:1{host}{cutter}"
-            )),
-            None => gid(&["wall-cut-opening", host, tag]),
-        },
+        } => wall_cut_opening_global_id(
+            model,
+            host,
+            *number,
+            tag,
+            cutters,
+            cutter_global_id.as_deref(),
+        ),
         _ => return None,
     })
 }

@@ -52,6 +52,12 @@ element's saved parameters, named where the file defines them, and
 sets. IFC4 base quantities are written by default; `--no-base-quantities`
 leaves them out.
 
+On Revit 2024 and later an element that stores its own GlobalId, which Revit's
+exporter can write back into the element, is written with it, as Revit's export
+does, unless an element of a lower ElementId has it (copies of an element keep
+the value). Before Revit 2024 the stored value is not read, and every
+element has the GlobalId Revit derives from its ElementId.
+
 A file of a release read experimentally says so: in the export diagnostics'
 `input.release_support`, as a warning, in `rvt-inspect`'s
 `experimental_release`, and in the viewer's file status.

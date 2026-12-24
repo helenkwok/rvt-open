@@ -189,6 +189,7 @@ real      spatial_property_sets
 real      resave_stable_ids
 real      shared_shapes
 real      stable_exports
+real      stored_global_ids corpus=none,nordic,revit2024 needs:nordic=concrete_housing_elements_keep_the_global_ids_they_store needs:revit2024=an_element_whose_global_id_another_has_keeps_its_parameters
 real      symbol_graphics corpus=nordic
 real      tapered_walls_2025
 real      type_global_ids
