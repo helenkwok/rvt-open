@@ -2007,6 +2007,7 @@ function renderScene(glb: Uint8Array): void {
   const blob = new Blob([glb.buffer as ArrayBuffer], { type: 'model/gltf-binary' });
   const url = URL.createObjectURL(blob);
   const loader = new GLTFLoader();
+  const spacesHidden = hiddenTypes.has('IFCSPACE');
   loader.load(
     url,
     (gltf) => {
@@ -2014,7 +2015,7 @@ function renderScene(glb: Uint8Array): void {
       // Rooms, Areas and spaces sit under the GLB's `rooms` node, which only
       // its second scene shows, as Revit's 3D views leave them out. They join
       // the model here, and the IfcSpace category shows or hides them: hidden
-      // at first, shown when the model draws nothing else.
+      // at first, shown when they outnumber everything else the model draws.
       // The rooms node is found by its place, the second root of the scene
       // "with rooms" ([model, rooms]): the loader renames a node whose name an
       // element already took.
@@ -2023,14 +2024,21 @@ function renderScene(glb: Uint8Array): void {
       const rooms = withRooms > 0 ? gltf.scenes[withRooms]?.children[1] : undefined;
       if (rooms) currentModel.add(rooms);
       inheritIdentity(currentModel);
-      if (rooms) {
-        // Whether anything else is drawn, with the categories hidden now.
-        const drawsOther = currentModel.getObjectsByProperty('isMesh', true).some((m) => {
+      // A tick changed while the meshes were loading is the user's choice.
+      if (rooms && hiddenTypes.has('IFCSPACE') === spacesHidden) {
+        // A model made of spaces opens on them, whatever context (site, parking)
+        // it also draws; a building opens without them. This counts meshes, not
+        // size or area, with the categories hidden now left out: an element of
+        // several materials counts once for each.
+        let spaces = 0;
+        let others = 0;
+        for (const m of currentModel.getObjectsByProperty('isMesh', true)) {
           const t = (m.userData as { ifcType?: string }).ifcType;
-          return t !== 'IFCSPACE' && !(t !== undefined && hiddenTypes.has(t));
-        });
-        if (drawsOther) hiddenTypes.add('IFCSPACE');
-        else hiddenTypes.delete('IFCSPACE');
+          if (t === 'IFCSPACE') spaces++;
+          else if (t === undefined || !hiddenTypes.has(t)) others++;
+        }
+        if (spaces > others) hiddenTypes.delete('IFCSPACE');
+        else hiddenTypes.add('IFCSPACE');
         renderCategories();
       }
       // A category hidden before the meshes arrived stays hidden.
