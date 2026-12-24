@@ -186,11 +186,12 @@ fn rac_basic_assets_schemas_and_bitmaps() {
     assert!(layer["schemas"][rvt::ifc::APPEARANCE_KEY].is_object());
 }
 
-/// The decoder's default budget is unchanged: with the default options the
-/// 30 Snowdon assets whose swatch takes about 100,000 values or more are
-/// still refused; only the appearance reader raises its own budget.
+/// 30 Snowdon assets have a swatch that takes about 100,000 values or more.
+/// The default budget grows with the record, so it reads them all; a fixed
+/// one just under 100,000 refuses each of them, and only for its budget.
 #[test]
-fn default_graph_budget_unchanged() {
+fn default_graph_budget_reads_every_asset() {
+    use rvt::research::native_document::Options;
     let Some(dir) = std::env::var_os("RVT_REVIT2024_SAMPLES_DIR").map(PathBuf::from) else {
         return;
     };
@@ -199,27 +200,33 @@ fn default_graph_budget_unchanged() {
         return;
     }
     let mut rf = RevitFile::open(&path).expect("opens");
-    let options = rvt::research::native_document::Options {
+    let default = Options {
         selected_classes: ["AppearanceAssetElem".to_string()].into(),
         releases: rvt::research::native_document::FRAMED_RELEASES,
         ..Default::default()
     };
-    let mut refused = 0;
-    rvt::research::native_document::extract(&mut rf, &options, |r| {
-        if r.graph.is_none() {
-            refused += 1;
-            assert!(
-                r.diagnostic
-                    .as_deref()
-                    .is_some_and(|d| d.contains("budget exceeded")),
-                "{:?}",
-                r.diagnostic
-            );
-        }
-        Ok(())
-    })
-    .expect("extracts");
-    assert_eq!(refused, 30);
+    let fixed = Options {
+        max_graph_values: 99_999,
+        ..default.clone()
+    };
+    for (options, expected) in [(default, 0), (fixed, 30)] {
+        let mut refused = 0;
+        rvt::research::native_document::extract(&mut rf, &options, |r| {
+            if r.graph.is_none() {
+                refused += 1;
+                assert!(
+                    r.diagnostic
+                        .as_deref()
+                        .is_some_and(|d| d.contains("budget exceeded")),
+                    "{:?}",
+                    r.diagnostic
+                );
+            }
+            Ok(())
+        })
+        .expect("extracts");
+        assert_eq!(refused, expected, "at {} values", options.max_graph_values);
+    }
 }
 
 /// `rvt-ifc --appearance` and `--ifcx-appearance` write the record and the

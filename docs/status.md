@@ -104,6 +104,10 @@ exports of the same file are byte-identical
   partition) is not read. `rvt-ifc` and `rvt-gltf` then name the stream, write
   no model and exit with status 3 unless `--allow-partial`; `--large-model`
   raises the limits.
+- An element's native record is read whole up to 1,000,000 values, one for
+  each byte it has; one of 100,000 or fewer always is. A longer record is
+  refused alone, and the file's other elements are still read
+  ([`tests/long_native_records.rs`](../tests/long_native_records.rs)).
 - A corrupt, encrypted, zero-byte Git LFS placeholder or non-CFB file is
   refused with an error.
 
