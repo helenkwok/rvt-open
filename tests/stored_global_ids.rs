@@ -13,7 +13,7 @@
 //! models does.
 
 use rvt::RevitFile;
-use rvt::ifc::entities::IfcEntity;
+use rvt::ifc::entities::{IfcEntity, Property, PropertySet, PropertyValue};
 use rvt::ifc::graph::{GraphOptions, IfcxGraph};
 use rvt::ifc::{
     IfcModel, RevitGlobalIds, RvtDocExporter, give_element_global_ids, step_writer, write_ifcx,
@@ -312,6 +312,38 @@ fn a_stored_global_id_a_roofs_slab_or_a_ramps_flight_has_is_not_used() {
     assert_eq!(given[&3], made("derived 11"));
 }
 
+/// A room's type goes by a GlobalId derived from the room's: where a wall
+/// stores that one, the type gets another.
+#[test]
+fn a_type_does_not_share_the_global_id_an_element_stores() {
+    let mut room = element("IFCSPACE", 20);
+    if let IfcEntity::BuildingElement {
+        name, property_set, ..
+    } = &mut room
+    {
+        *name = "101".into();
+        let text = |name: &str, value: &str| Property {
+            name: name.into(),
+            value: PropertyValue::Text(value.into()),
+        };
+        *property_set = Some(PropertySet {
+            name: "Room".into(),
+            properties: vec![text("RoomNumber", "101"), text("RoomName", "Office")],
+        });
+    }
+    let type_id = ids::sub_element_global_id(&made("derived 20"), 2048).unwrap();
+    let typed = |stored: &[(u32, &str)]| {
+        let entities = vec![room.clone(), element("IFCWALL", 10)];
+        let model = model_of(entities, RevitGlobalIds::default(), stored);
+        assert_one_global_id_each(&model);
+        let step = step_writer::write_step(&model);
+        let line = step.lines().find(|l| l.contains("=IFCSPACETYPE("));
+        line.and_then(|l| l.split('\'').nth(1)).unwrap().to_string()
+    };
+    assert_eq!(typed(&[]), type_id);
+    assert_ne!(typed(&[(10, &type_id)]), type_id);
+}
+
 #[test]
 fn a_wall_cut_opening_goes_by_the_global_id_its_cutter_is_written_with() {
     let opening = |cutter: Option<String>| IfcEntity::WallCutOpening {
@@ -356,7 +388,15 @@ fn a_wall_cut_opening_goes_by_the_global_id_its_cutter_is_written_with() {
     let own = made("the door's own");
     let both = vec![wall.clone(), door, cached()];
     assert_eq!(written(both.clone(), &[(20, &own)]), hashed(&own));
-    assert_eq!(written(both, &[]), hashed(&derived));
+    assert_eq!(written(both.clone(), &[]), hashed(&derived));
+    // One whose derived GlobalId an element of a lower id stores goes by the one
+    // the writer derives for it.
+    let entities = [both, vec![element("IFCWALL", 9)]].concat();
+    let stored = [(9, derived.as_str())];
+    let model = model_of(entities.clone(), RevitGlobalIds::default(), &stored);
+    let door = step_writer::element_global_ids(&model)[1].clone().unwrap();
+    assert_ne!(door, derived);
+    assert_eq!(written(entities, &stored), hashed(&door));
     // A cutter that is not exported, and one with no GlobalId at all.
     assert_eq!(written(vec![wall.clone(), cached()], &[]), hashed(&derived));
     let generated = written(vec![wall, opening(None)], &[]);
@@ -387,22 +427,29 @@ fn an_element_whose_global_id_another_has_keeps_its_parameters() {
         .expect("an element with parameters");
     let id = u32::try_from(displaced.id).unwrap();
 
-    // The displaced element in the model, and not in it.
-    for entities in [
-        vec![element("IFCDOOR", winner), element("IFCDOOR", id)],
-        vec![element("IFCDOOR", winner)],
+    // The displaced element in the model, and not in it; and the GlobalId on a
+    // further piece of the other element, as a roof's slab is.
+    for (entities, holder) in [
+        (vec![element("IFCDOOR", winner), element("IFCDOOR", id)], 0),
+        (vec![element("IFCDOOR", winner)], 0),
+        (
+            vec![element("IFCROOF", winner), element("IFCSLAB", winner)],
+            1,
+        ),
     ] {
         let mut model = IfcModel {
             entities,
             ..IfcModel::default()
         };
         let elements = &mut model.global_ids.elements;
-        elements.insert(0, displaced.global_id.clone());
+        elements.insert(0, made("the other element's"));
+        elements.insert(holder, displaced.global_id.clone());
         let read = rvt::ifc::ifcx_revit_elements::read_for_model(&mut file, &model).unwrap();
         let other = read.iter().find(|e| e.id == displaced.id).unwrap();
         assert_ne!(other.global_id, displaced.global_id);
-        if let Some(Some(written)) = step_writer::element_global_ids(&model).get(1) {
-            assert_eq!(&other.global_id, written);
+        if model.entities.len() == 2 && holder == 0 {
+            let written = step_writer::element_global_ids(&model);
+            assert_eq!(Some(&other.global_id), written[1].as_ref());
         }
 
         let node = |graph: &IfcxGraph, global_id: &str| {

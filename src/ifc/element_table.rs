@@ -325,7 +325,7 @@ pub fn element_rows(model: &IfcModel, quantities: &[ElementQuantities]) -> Vec<E
     // wall opening), once, as its first opening: it has no body of its own.
     let mut listed: std::collections::BTreeSet<u32> =
         rows.iter().filter_map(|row| row.element_id).collect();
-    let cutters = super::step_writer::global_ids_by_tag(model);
+    let cutters = super::step_writer::global_ids_by_tag(model, &global_ids);
     for entity in &model.entities {
         let (tag, name) = match entity {
             IfcEntity::VoidOpening { tag, name, .. }

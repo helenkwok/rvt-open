@@ -89,18 +89,15 @@ pub fn read_for_model(file: &mut RevitFile, model: &super::IfcModel) -> Result<V
     read_with(file, global_ids, &named_types, model.georeference.as_ref())
 }
 
-/// Give each element of `global_ids` that stores another GlobalId the one
-/// `model` writes for it. An element whose own the model gives to another that
-/// stores it, itself in `global_ids` or not, takes the one the writer derives for it or, where the model does
-/// not hold it, one derived from both, so the two stay two nodes.
+/// Give each element of `global_ids` that `model` writes with a GlobalId of
+/// Revit's that one. An element whose own the model gives to another, or to a
+/// piece of another such as a roof's slab, takes the one the writer derives for
+/// it or, where the model does not hold it, one derived from both, so the two
+/// stay two nodes.
 fn follow_model(global_ids: &mut BTreeMap<u32, String>, model: &super::IfcModel) {
-    let mut written: BTreeMap<u32, (bool, String)> = BTreeMap::new();
-    for (index, (entity, global_id)) in model
-        .entities
-        .iter()
-        .zip(super::step_writer::building_element_global_ids(model))
-        .enumerate()
-    {
+    let given = super::step_writer::building_element_global_ids(model);
+    let mut written: BTreeMap<u32, (bool, &String)> = BTreeMap::new();
+    for (index, (entity, global_id)) in model.entities.iter().zip(&given).enumerate() {
         if let super::entities::IfcEntity::BuildingElement {
             type_guid: Some(tag),
             ..
@@ -112,22 +109,17 @@ fn follow_model(global_ids: &mut BTreeMap<u32, String>, model: &super::IfcModel)
             }
         }
     }
-    let stored: BTreeMap<u32, String> = written
-        .iter()
-        .filter(|(id, (revits, global_id))| *revits && global_ids.get(id) != Some(global_id))
-        .map(|(&id, (_, global_id))| (id, global_id.clone()))
-        .collect();
-    let taken: BTreeSet<&String> = stored.values().collect();
+    let taken: BTreeSet<&String> = given.iter().flatten().collect();
     for (id, global_id) in global_ids.iter_mut() {
-        if let Some(own) = stored.get(id) {
-            global_id.clone_from(own);
-        } else if taken.contains(global_id) {
-            *global_id = match written.get(id) {
-                Some((_, derived)) => derived.clone(),
-                None => crate::revit_global_ids::hashed_global_id(&format!(
+        match written.get(id) {
+            Some((true, own)) => global_id.clone_from(own),
+            _ if !taken.contains(global_id) => {}
+            Some((false, derived)) => global_id.clone_from(derived),
+            None => {
+                *global_id = crate::revit_global_ids::hashed_global_id(&format!(
                     "RevitElement:{id}:{global_id}"
-                )),
-            };
+                ));
+            }
         }
     }
 }
