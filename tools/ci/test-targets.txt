@@ -218,7 +218,7 @@ real      sheet_listing
 real      links         skip=transmission_data_truncated
 cli       gltf_normals
 real      gltf_element_alpha
-real      gltf_opening_cuts
+real      gltf_opening_cuts corpus=none,project needs:project=core_interior_walls
 cli       pdf3d_export
 cli       rvt_gltf_progress_cli
 cli       rvt_ifc_diagnostics_cli

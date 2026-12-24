@@ -775,20 +775,6 @@ fn mesh_hash(mesh: &body_geometry::Mesh) -> u64 {
 /// leave the openings out quietly.
 pub const OPENINGS_NOT_CUT: &str = " (openings not cut: past the work limit)";
 
-/// How many elements of `document` are drawn whole for [`OPENINGS_NOT_CUT`].
-pub fn bodies_not_cut(document: &GltfDocument) -> usize {
-    document
-        .nodes
-        .iter()
-        .filter_map(|node| {
-            let name = document.meshes.get(node.mesh?)?.name.as_deref()?;
-            let element = node.extras.as_ref()?.entity_index;
-            name.ends_with(OPENINGS_NOT_CUT).then_some(element)
-        })
-        .collect::<std::collections::BTreeSet<_>>()
-        .len()
-}
-
 /// The name of the mesh of the element `name`, `whole` where its openings are
 /// left in for the work they would take.
 fn drawn_name(name: &str, whole: bool) -> String {
@@ -802,6 +788,9 @@ fn cut_layers(
     voids: &Openings,
     steps: &Steps,
 ) -> (Vec<body_geometry::Mesh>, bool) {
+    if let Openings::Kept { left, .. } = voids {
+        steps.start_body(*left);
+    }
     let mut cut = Vec::with_capacity(layers.len());
     for layer in &layers {
         match subtract(layer, voids, steps) {
@@ -815,6 +804,18 @@ fn cut_layers(
 
 /// [`build_gltf`] with `opts`.
 pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, Vec<u8>) {
+    let (doc, bin, _) = build_gltf_reporting(model, opts);
+    (doc, bin)
+}
+
+/// [`build_gltf_with`], and how many elements are drawn whole because cutting
+/// their openings out would take more work than one body may
+/// ([`OPENINGS_NOT_CUT`]).
+pub fn build_gltf_reporting(
+    model: &IfcModel,
+    opts: &GltfOptions,
+) -> (GltfDocument, Vec<u8>, usize) {
+    let mut not_cut = std::collections::BTreeSet::new();
     let identities = revit_identities(model);
     let mut bin = Vec::<u8>::new();
     let mut doc = GltfDocument::default();
@@ -1185,8 +1186,7 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
     // The openings each element is voided by, cut out of its body: the GLB
     // has no void relation for a viewer to subtract. A host drawn from Revit's
     // saved graphics has them cut already and is not among these.
-    let openings = openings_by_host(model);
-    let steps = Steps::new(openings.len());
+    let (openings, steps) = openings_by_host(model);
     for (entity_index, ent) in model.entities.iter().enumerate() {
         let IfcEntity::BuildingElement {
             ifc_type,
@@ -1266,6 +1266,9 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
                     Some(voids) => cut_layers(meshes, voids, &steps),
                     None => (meshes, false),
                 };
+                if whole {
+                    not_cut.insert(entity_index);
+                }
                 let mesh_name = drawn_name(name, whole);
                 for (mesh, band) in meshes.iter().zip(&layers.layers) {
                     let Some(accessors) = push_mesh(&mut doc, &mut bin, mesh, opts) else {
@@ -1343,11 +1346,15 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
                         *v = m.map(|r| r[0] * x + r[1] * y + r[2] * z + r[3]);
                     }
                 }
+                if let Openings::Kept { left, .. } = voids {
+                    steps.start_body(*left);
+                }
                 match subtract(&mesh, voids, &steps) {
                     Cut::Body(cut) => Some(cut),
                     Cut::Untouched => None,
                     Cut::Stopped => {
                         whole = true;
+                        not_cut.insert(entity_index);
                         Some(mesh)
                     }
                 }
@@ -1735,7 +1742,7 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
     }
     doc.scene = Some(0);
 
-    (doc, bin)
+    (doc, bin, not_cut.len())
 }
 
 /// The sRGB colour, and the alpha, an element with no material of its own

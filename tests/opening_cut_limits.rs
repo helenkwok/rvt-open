@@ -8,7 +8,7 @@
 
 use rvt::ifc::IfcModel;
 use rvt::ifc::entities::{Extrusion, IfcEntity};
-use rvt::ifc::gltf::{GltfDocument, bodies_not_cut, build_gltf};
+use rvt::ifc::gltf::{GltfDocument, GltfOptions, OPENINGS_NOT_CUT, build_gltf_reporting};
 
 /// The triangles of a plain box.
 const BOX: usize = 12;
@@ -88,10 +88,10 @@ fn a_slab_crossed_by_a_thousand_slits_is_drawn_whole() {
             ]
         })
         .collect();
-    let (doc, _) = build_gltf(&model(slits));
+    let (doc, _, not_cut) = build_gltf_reporting(&model(slits), &GltfOptions::default());
     assert_eq!(triangles(&doc, 0), BOX, "the crossed slab is drawn whole");
     assert!(triangles(&doc, 1) > BOX, "the other slab is still cut");
-    assert_eq!(bodies_not_cut(&doc), 1, "and the GLB says which");
+    assert_eq!(not_cut, 1, "and the GLB says which");
 }
 
 #[test]
@@ -102,8 +102,45 @@ fn a_slab_with_more_openings_than_are_compared_is_drawn_whole() {
             opening(0, [column * 5.0 - 250.0, row * 5.0 - 125.0], [1.0, 1.0])
         })
         .collect();
-    let (doc, _) = build_gltf(&model(holes));
+    let (doc, _, not_cut) = build_gltf_reporting(&model(holes), &GltfOptions::default());
     assert_eq!(triangles(&doc, 0), BOX, "the crowded slab is drawn whole");
     assert!(triangles(&doc, 1) > BOX, "the other slab is still cut");
-    assert_eq!(bodies_not_cut(&doc), 1, "and the GLB says which");
+    assert_eq!(not_cut, 1, "and the GLB says which");
+}
+
+/// The mark a mesh's name ends with is text an element's own name may hold.
+#[test]
+fn an_element_named_like_the_mark_is_not_counted() {
+    let mut model = model(vec![opening(0, [0.0, 0.0], [10.0, 10.0])]);
+    if let IfcEntity::BuildingElement { name, .. } = &mut model.entities[0] {
+        *name = format!("Slab{OPENINGS_NOT_CUT}");
+    }
+    let (doc, _, not_cut) = build_gltf_reporting(&model, &GltfOptions::default());
+    assert!(triangles(&doc, 0) > BOX, "it is cut");
+    assert_eq!(not_cut, 0);
+}
+
+/// Forty outlines of 1,024 points are more work to triangulate than one body
+/// may take, wherever they lie.
+#[test]
+fn a_slab_whose_openings_are_too_much_to_prepare_is_drawn_whole() {
+    let outlines = (0..40)
+        .map(|i| IfcEntity::VoidOpening {
+            host: 0,
+            tag: String::new(),
+            name: String::new(),
+            outline_feet: (0..1024)
+                .map(|k| {
+                    let turn = std::f64::consts::TAU * f64::from(k) / 1024.0;
+                    let at = 5000.0 + 30.0 * f64::from(i);
+                    (at + 10.0 * turn.cos(), 10.0 * turn.sin())
+                })
+                .collect(),
+            depth_feet: 1.0,
+        })
+        .collect();
+    let (doc, _, not_cut) = build_gltf_reporting(&model(outlines), &GltfOptions::default());
+    assert_eq!(triangles(&doc, 0), BOX);
+    assert!(triangles(&doc, 1) > BOX, "the other slab is still cut");
+    assert_eq!(not_cut, 1, "preparing them counts");
 }

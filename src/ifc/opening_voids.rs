@@ -24,11 +24,11 @@
 
 use super::IfcModel;
 use super::body_geometry::NO_FACE_MATERIAL;
-use super::body_geometry::{Mesh, Placement, Point2, exact_section};
+use super::body_geometry::{MAX_TRIANGULATED_POINTS, Mesh, Placement, Point2, exact_section};
 use super::entities::{Extrusion, IfcEntity, OpeningCut, ProfileDef};
 use crate::vector_math::{cross, dot, sub};
 use std::cell::Cell as Counter;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Distance within which a point lies on a plane, feet (0.03 mm). Revit
 /// saves an opening that ends at its wall's face a few hundred-thousandths of
@@ -47,7 +47,9 @@ const BEHIND_FEET: f64 = ON_PLANE_FEET / 100.0;
 /// Area below which a clipped piece is dropped, square feet.
 const SLIVER_SQUARE_FEET: f64 = 1e-10;
 
-/// Steps [`subtract`] may take on one body: a corner of a piece set against a
+/// Steps one host may take, preparing its openings ([`openings_by_host`]) and
+/// cutting them out of every layer of its body ([`subtract`]): an outline's
+/// point set against another to triangulate or compare it, a corner of a piece set against a
 /// plane, a piece set against an opening's box, a triangle of the body read
 /// for a point, or a corner looked for along an edge. The pieces grow with the
 /// square of the openings' sides and each reveal is tested against every
@@ -87,6 +89,11 @@ impl Steps {
                 MODEL_STEPS.saturating_add(MODEL_STEPS_PER_BODY.saturating_mul(bodies)),
             ),
         }
+    }
+
+    /// Go on with the body that has `left` steps.
+    pub(crate) fn start_body(&self, left: u64) {
+        self.body.set(left);
     }
 
     /// Take `steps`; `None` once the body or the model has none left.
@@ -134,9 +141,11 @@ impl Cell {
 /// An opening in its host's frame: `outline` swept along `sweep`.
 #[derive(Debug, Clone)]
 pub(crate) struct OpeningPrism {
-    /// The outline's points, in the host's frame.
+    /// The points the triangles index, in the host's frame.
     outline: Vec<[f64; 3]>,
-    /// Triangles over `outline` covering it.
+    /// The outline's outer ring, then its holes, wound the other way.
+    rings: Vec<Vec<[f64; 3]>>,
+    /// Triangles over `outline` covering what lies between the rings.
     triangles: Vec<[usize; 3]>,
     sweep: [f64; 3],
     cells: Vec<Cell>,
@@ -150,30 +159,35 @@ struct OutlineFrame {
 }
 
 impl OpeningPrism {
-    /// The prism of `outline` (in `frame`) swept along `sweep`, or `None`
-    /// where it has no volume.
-    fn new(outline: &[Point2], frame: &OutlineFrame, sweep: [f64; 3]) -> Option<OpeningPrism> {
+    /// The prism of `sketch`, or `None` where it has no volume.
+    fn new(sketch: &Sketch) -> Option<OpeningPrism> {
+        let Sketch {
+            outline,
+            holes,
+            frame,
+            sweep,
+        } = sketch;
+        let sweep = *sweep;
         if !sweep.iter().all(|v| v.is_finite()) || dot(sweep, sweep).sqrt() <= ON_PLANE_FEET {
             return None;
         }
         // Exactly the outline: where it does not triangulate (a ring that
         // crosses itself) the body is left whole, never cut by a box around it.
-        let section = exact_section(outline, &[])?;
-        let ring = section.rings.first()?;
-        let at = |(x, y): Point2| {
+        let section = exact_section(outline, holes)?;
+        let at = |&(x, y): &Point2| {
             [
                 frame.origin[0] + x * frame.u[0] + y * frame.v[0],
                 frame.origin[1] + x * frame.u[1] + y * frame.v[1],
                 frame.origin[2] + x * frame.u[2] + y * frame.v[2],
             ]
         };
-        let outline3: Vec<[f64; 3]> = ring.iter().map(|&p| at(p)).collect();
+        let outline3: Vec<[f64; 3]> = section.cap_points.iter().map(at).collect();
+        let rings: Vec<Vec<[f64; 3]>> = section
+            .rings
+            .iter()
+            .map(|ring| ring.iter().map(at).collect())
+            .collect();
         if outline3.iter().flatten().any(|v| !v.is_finite()) {
-            return None;
-        }
-        // The section's cap points are the ring's, in order, where it has no
-        // hole: the triangles index the ring.
-        if section.cap_points.len() != ring.len() {
             return None;
         }
         let triangles: Vec<[usize; 3]> = section
@@ -181,7 +195,7 @@ impl OpeningPrism {
             .iter()
             .map(|&[a, b, c]| [a as usize, b as usize, c as usize])
             .collect();
-        let pieces: Vec<Vec<[f64; 3]>> = if is_convex(ring) {
+        let pieces: Vec<Vec<[f64; 3]>> = if rings.len() == 1 && is_convex(&section.rings[0]) {
             vec![outline3.clone()]
         } else {
             triangles
@@ -198,6 +212,7 @@ impl OpeningPrism {
         }
         Some(OpeningPrism {
             outline: outline3,
+            rings,
             triangles,
             sweep,
             cells,
@@ -223,25 +238,34 @@ impl OpeningPrism {
             .collect();
         (!cells.is_empty()).then(|| OpeningPrism {
             outline,
+            rings: self
+                .rings
+                .iter()
+                .map(|ring| ring.iter().map(|&p| map(p)).collect())
+                .collect(),
             triangles: self.triangles.clone(),
             sweep,
             cells,
         })
     }
 
-    /// Whether `other` is the same prism, to within [`ON_PLANE_FEET`].
-    fn same_as(&self, other: &OpeningPrism) -> bool {
+    /// Whether `other` is the same prism, to within [`ON_PLANE_FEET`]; `None`
+    /// where the steps run out.
+    fn same_as(&self, other: &OpeningPrism, steps: &Steps) -> Option<bool> {
         let near = |a: [f64; 3], b: [f64; 3]| {
             let d = sub(a, b);
             dot(d, d).sqrt() <= ON_PLANE_FEET * 10.0
         };
-        self.outline.len() == other.outline.len()
+        let mut compared = 1;
+        let same = self.outline.len() == other.outline.len()
+            && self.rings.len() == other.rings.len()
             && near(self.sweep, other.sweep)
-            && self
-                .outline
-                .iter()
-                .zip(&other.outline)
-                .all(|(&a, &b)| near(a, b))
+            && self.outline.iter().zip(&other.outline).all(|(&a, &b)| {
+                compared += 1;
+                near(a, b)
+            });
+        steps.take(compared)?;
+        Some(same)
     }
 
     /// The opening's faces, each wound to face out of the prism.
@@ -261,13 +285,16 @@ impl OpeningPrism {
             push(base, scale(self.sweep, -1.0));
             push(lid, self.sweep);
         }
-        // The outline runs counter-clockwise about its own normal, so an
-        // edge's outside lies along the edge crossed with that normal.
-        let normal = newell(&self.outline);
-        for i in 0..self.outline.len() {
-            let a = self.outline[i];
-            let b = self.outline[(i + 1) % self.outline.len()];
-            push(vec![a, b, top(b), top(a)], cross(sub(b, a), normal));
+        // The outer ring runs counter-clockwise about its own normal, so an
+        // edge's outside lies along the edge crossed with that normal; a
+        // hole runs the other way, so its outside is into the hole.
+        let normal = self.rings.first().map_or([0.0; 3], |ring| newell(ring));
+        for ring in &self.rings {
+            for i in 0..ring.len() {
+                let a = ring[i];
+                let b = ring[(i + 1) % ring.len()];
+                push(vec![a, b, top(b), top(a)], cross(sub(b, a), normal));
+            }
         }
         faces
     }
@@ -775,11 +802,10 @@ pub(crate) enum Cut {
 
 /// Cut `openings` out of `mesh`.
 pub(crate) fn subtract(mesh: &Mesh, openings: &Openings, steps: &Steps) -> Cut {
-    let Openings::Kept(openings) = openings else {
+    let Openings::Kept { prisms, .. } = openings else {
         return Cut::Stopped;
     };
-    steps.body.set(MAX_BODY_STEPS);
-    match cut(mesh, openings, steps) {
+    match cut(mesh, prisms, steps) {
         Some(Some(mesh)) => Cut::Body(mesh),
         Some(None) => Cut::Untouched,
         None => Cut::Stopped,
@@ -830,7 +856,9 @@ fn cut(mesh: &Mesh, openings: &[OpeningPrism], steps: &Steps) -> Option<Option<M
     }
     // An opening that removes nothing (a hole the body's own profile
     // already has) leaves the body as it was drawn.
-    if removed <= REMOVED_SQUARE_FEET {
+    // One buried in the body reaches none of its triangles, yet takes a
+    // cavity out of it.
+    if removed <= REMOVED_SQUARE_FEET && !buried(mesh, &reaching, steps)? {
         return Some(None);
     }
     // The openings' faces inside the body, facing into the void, less what
@@ -859,10 +887,30 @@ fn cut(mesh: &Mesh, openings: &[OpeningPrism], steps: &Steps) -> Option<Option<M
     let out = joined(mesh, &kept, steps)?;
     // An opening the body's own profile already holds takes the sides of
     // that hole away and puts its own back in their place: the same body.
-    let unchanged = (signed_volume(&out) - signed_volume(mesh)).abs()
-        <= REMOVED_SQUARE_FEET * surface(mesh).max(1.0)
+    // The volumes are taken about a point of the body, so that their rounding
+    // does not grow with its distance from the origin, and compared to within
+    // a volume: that area times the body's size.
+    let about = mesh.vertices.first().copied().unwrap_or_default();
+    let unchanged = (signed_volume(&out, about) - signed_volume(mesh, about)).abs()
+        <= REMOVED_SQUARE_FEET * surface(mesh).max(1.0).sqrt()
         && (surface(&out) - surface(mesh)).abs() <= REMOVED_SQUARE_FEET * surface(mesh).max(1.0);
     Some((!unchanged).then_some(out))
+}
+
+/// Whether the body has material at the middle of any piece of `openings`; a
+/// hole the body already has holds none. `None` where the steps run out.
+fn buried(mesh: &Mesh, openings: &[&OpeningPrism], steps: &Steps) -> Option<bool> {
+    for opening in openings {
+        for t in &opening.triangles {
+            steps.take(mesh.triangles.len())?;
+            let base = t.map(|i| opening.outline[i]);
+            let centre = add(polygon_centre(&base), scale(opening.sweep, 0.5));
+            if winding_number(mesh, centre) > 0.5 {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
 }
 
 fn triangles_of(mesh: &Mesh) -> impl Iterator<Item = [[f64; 3]; 3]> + '_ {
@@ -875,8 +923,9 @@ fn triangles_of(mesh: &Mesh) -> impl Iterator<Item = [[f64; 3]; 3]> + '_ {
     })
 }
 
-fn signed_volume(mesh: &Mesh) -> f64 {
+fn signed_volume(mesh: &Mesh, about: [f64; 3]) -> f64 {
     triangles_of(mesh)
+        .map(|t| t.map(|p| sub(p, about)))
         .map(|[a, b, c]| dot(a, cross(b, c)) / 6.0)
         .sum()
 }
@@ -888,18 +937,113 @@ fn surface(mesh: &Mesh) -> f64 {
 /// The openings of one body.
 #[derive(Debug)]
 pub(crate) enum Openings {
-    Kept(Vec<OpeningPrism>),
-    /// More than [`MAX_BODY_OPENINGS`].
-    TooMany,
+    Kept {
+        prisms: Vec<OpeningPrism>,
+        /// What preparing them leaves of the host's [`MAX_BODY_STEPS`].
+        left: u64,
+    },
+    /// More than [`MAX_BODY_OPENINGS`], or preparing them takes more than the
+    /// steps there are.
+    Stopped,
+}
+
+/// An opening's outline, plane and holes, before it is triangulated.
+struct Sketch {
+    outline: Vec<Point2>,
+    holes: Vec<Vec<Point2>>,
+    frame: OutlineFrame,
+    sweep: [f64; 3],
+}
+
+/// The element the opening `entity` voids.
+fn voided(entity: &IfcEntity) -> Option<usize> {
+    match entity {
+        IfcEntity::BuildingElement {
+            host_element_index: Some(host),
+            extrusion: Some(_),
+            ..
+        }
+        | IfcEntity::VoidOpening { host, .. }
+        | IfcEntity::HostedCutOpening { host, .. }
+        | IfcEntity::WallProfileOpening { host, .. }
+        | IfcEntity::WallCutOpening { host, .. } => Some(*host),
+        _ => None,
+    }
+}
+
+/// The opening `model.entities[index]` makes, in its host's frame or, where
+/// the flag is set, its own.
+fn sketch(model: &IfcModel, index: usize) -> Option<(Sketch, bool)> {
+    match &model.entities[index] {
+        IfcEntity::BuildingElement {
+            ifc_type,
+            extrusion: Some(extrusion),
+            ..
+        } => {
+            let cut = model.opening_cuts.get(&index);
+            let sketch = if ifc_type == "IFCOPENINGELEMENT" {
+                standing_opening(extrusion, cut)
+            } else {
+                Some(filled_opening(extrusion, cut))
+            };
+            sketch.map(|sketch| (sketch, true))
+        }
+        IfcEntity::VoidOpening {
+            outline_feet,
+            depth_feet,
+            ..
+        }
+        | IfcEntity::HostedCutOpening {
+            outline_feet,
+            depth_feet,
+            ..
+        } => Some((
+            Sketch {
+                outline: outline_feet.clone(),
+                holes: Vec::new(),
+                frame: plan_frame(0.0),
+                sweep: [0.0, 0.0, *depth_feet],
+            },
+            false,
+        )),
+        IfcEntity::WallProfileOpening {
+            outline_feet,
+            axis_turn_radians,
+            plane_offset_feet,
+            thickness_feet,
+            ..
+        }
+        | IfcEntity::WallCutOpening {
+            outline_feet,
+            axis_turn_radians,
+            plane_offset_feet,
+            thickness_feet,
+            ..
+        } => wall_plane_opening(
+            outline_feet,
+            *axis_turn_radians,
+            *plane_offset_feet,
+            *thickness_feet,
+        )
+        .map(|sketch| (sketch, false)),
+        _ => None,
+    }
 }
 
 /// The openings that void each building element, by the element's index in
 /// `model.entities`, in that element's own frame: every opening the STEP
 /// writer writes, where it writes it. A host whose openings coincide keeps
 /// one of each. One whose drawn body has them cut already ([`drawn_as_saved`])
-/// is left out.
-pub(crate) fn openings_by_host(model: &IfcModel) -> BTreeMap<usize, Openings> {
+/// is left out. With them, the steps the model has left to cut them.
+pub(crate) fn openings_by_host(model: &IfcModel) -> (BTreeMap<usize, Openings>, Steps) {
     let mut by_host: BTreeMap<usize, Openings> = BTreeMap::new();
+    let hosts: BTreeSet<usize> = model
+        .entities
+        .iter()
+        .filter_map(voided)
+        .filter(|&host| !drawn_as_saved(model, host))
+        .collect();
+    let steps = Steps::new(hosts.len());
     let placement_of = |index: usize| match model.entities.get(index) {
         Some(IfcEntity::BuildingElement {
             location_feet,
@@ -909,91 +1053,57 @@ pub(crate) fn openings_by_host(model: &IfcModel) -> BTreeMap<usize, Openings> {
         _ => None,
     };
     for (index, entity) in model.entities.iter().enumerate() {
-        let found = match entity {
-            IfcEntity::BuildingElement {
-                ifc_type,
-                host_element_index: Some(host),
-                extrusion: Some(extrusion),
-                ..
-            } => {
-                let own = placement_of(index);
-                let cut = model.opening_cuts.get(&index);
-                let prism = if ifc_type == "IFCOPENINGELEMENT" {
-                    standing_opening(extrusion, cut)
-                } else {
-                    filled_opening(extrusion, cut)
-                };
+        let Some(host) = voided(entity).filter(|host| hosts.contains(host)) else {
+            continue;
+        };
+        let openings = by_host.entry(host).or_insert_with(|| Openings::Kept {
+            prisms: Vec::new(),
+            left: MAX_BODY_STEPS,
+        });
+        let Openings::Kept { prisms, left } = openings else {
+            continue;
+        };
+        let Some((sketch, own_frame)) = sketch(model, index) else {
+            continue;
+        };
+        steps.start_body(*left);
+        // Triangulating sets each point of the outline against the others.
+        let points = sketch.outline.len() + sketch.holes.iter().map(Vec::len).sum::<usize>();
+        let mut add = || {
+            steps.take(points.saturating_mul(points.min(MAX_TRIANGULATED_POINTS)))?;
+            let prism = OpeningPrism::new(&sketch);
+            let prism = if own_frame {
                 // From the element's frame to the host's.
-                match (prism, own, placement_of(*host)) {
-                    (Some(prism), Some(own), Some(host_placement)) => prism
-                        .mapped(|p| to_local(&host_placement, own.apply(p)))
-                        .map(|prism| (*host, prism)),
+                match (prism, placement_of(index), placement_of(host)) {
+                    (Some(prism), Some(own), Some(host)) => {
+                        prism.mapped(|p| to_local(&host, own.apply(p)))
+                    }
                     _ => None,
                 }
-            }
-            IfcEntity::VoidOpening {
-                host,
-                outline_feet,
-                depth_feet,
-                ..
-            }
-            | IfcEntity::HostedCutOpening {
-                host,
-                outline_feet,
-                depth_feet,
-                ..
-            } => OpeningPrism::new(
-                outline_feet,
-                &OutlineFrame {
-                    origin: [0.0; 3],
-                    u: [1.0, 0.0, 0.0],
-                    v: [0.0, 1.0, 0.0],
-                },
-                [0.0, 0.0, *depth_feet],
-            )
-            .map(|prism| (*host, prism)),
-            IfcEntity::WallProfileOpening {
-                host,
-                outline_feet,
-                axis_turn_radians,
-                plane_offset_feet,
-                thickness_feet,
-                ..
-            }
-            | IfcEntity::WallCutOpening {
-                host,
-                outline_feet,
-                axis_turn_radians,
-                plane_offset_feet,
-                thickness_feet,
-                ..
-            } => wall_plane_opening(
-                outline_feet,
-                *axis_turn_radians,
-                *plane_offset_feet,
-                *thickness_feet,
-            )
-            .map(|prism| (*host, prism)),
-            _ => None,
-        };
-        if let Some((host, prism)) = found.filter(|(host, _)| !drawn_as_saved(model, *host)) {
-            let openings = by_host
-                .entry(host)
-                .or_insert_with(|| Openings::Kept(Vec::new()));
-            let Openings::Kept(list) = openings else {
-                continue;
+            } else {
+                prism
             };
-            if list.iter().any(|known| known.same_as(&prism)) {
-                continue;
+            let Some(prism) = prism else {
+                return Some(true);
+            };
+            for known in prisms.iter() {
+                if known.same_as(&prism, &steps)? {
+                    return Some(true);
+                }
             }
-            if list.len() == MAX_BODY_OPENINGS {
-                *openings = Openings::TooMany;
-                continue;
+            if prisms.len() == MAX_BODY_OPENINGS {
+                return Some(false);
             }
-            list.push(prism);
+            prisms.push(prism);
+            Some(true)
+        };
+        if add() == Some(true) {
+            *left = steps.body.get();
+        } else {
+            *openings = Openings::Stopped;
         }
     }
-    by_host
+    (by_host, steps)
 }
 
 /// Whether the element at `index` is drawn from Revit's saved graphics, which
@@ -1047,36 +1157,48 @@ fn plan_frame(z: f64) -> OutlineFrame {
 
 /// The opening a door or window fills, in its own frame: its cut where one
 /// is known, else its body's rectangle, up its body's height.
-fn filled_opening(extrusion: &Extrusion, cut: Option<&OpeningCut>) -> Option<OpeningPrism> {
+fn filled_opening(extrusion: &Extrusion, cut: Option<&OpeningCut>) -> Sketch {
     let x = cut.map_or(extrusion.width_feet, |c| c.x_dim_feet);
     let y = cut.map_or(extrusion.depth_feet, |c| c.y_dim_feet);
     let [cx, cy] = cut.map_or([0.0, 0.0], |c| c.centre_feet);
     let (z, height) = z_span(cut, extrusion.height_feet);
-    OpeningPrism::new(
-        &rectangle_at(cx, cy, x, y),
-        &plan_frame(z),
-        [0.0, 0.0, height],
-    )
+    Sketch {
+        outline: rectangle_at(cx, cy, x, y),
+        holes: Vec::new(),
+        frame: plan_frame(z),
+        sweep: [0.0, 0.0, height],
+    }
 }
 
 /// An opening element of its own, in its own frame: its cut's
-/// rectangle where one is known, else its body's profile.
-fn standing_opening(extrusion: &Extrusion, cut: Option<&OpeningCut>) -> Option<OpeningPrism> {
+/// rectangle where one is known, else its body's profile, holes and all.
+fn standing_opening(extrusion: &Extrusion, cut: Option<&OpeningCut>) -> Option<Sketch> {
     let (z, height) = z_span(cut, extrusion.height_feet);
-    let outline = match cut {
-        Some(cut) => rectangle_at(
-            cut.centre_feet[0],
-            cut.centre_feet[1],
-            cut.x_dim_feet,
-            cut.y_dim_feet,
+    let (outline, holes) = match cut {
+        Some(cut) => (
+            rectangle_at(
+                cut.centre_feet[0],
+                cut.centre_feet[1],
+                cut.x_dim_feet,
+                cut.y_dim_feet,
+            ),
+            Vec::new(),
         ),
         None => match &extrusion.profile_override {
-            None => rectangle_at(0.0, 0.0, extrusion.width_feet, extrusion.depth_feet),
-            Some(ProfileDef::ArbitraryClosed { points }) => points.clone(),
-            Some(profile) => super::body_geometry::profile_rings(profile)?.0,
+            None => (
+                rectangle_at(0.0, 0.0, extrusion.width_feet, extrusion.depth_feet),
+                Vec::new(),
+            ),
+            Some(ProfileDef::ArbitraryClosed { points }) => (points.clone(), Vec::new()),
+            Some(profile) => super::body_geometry::profile_rings(profile)?,
         },
     };
-    OpeningPrism::new(&outline, &plan_frame(z), [0.0, 0.0, height])
+    Some(Sketch {
+        outline,
+        holes,
+        frame: plan_frame(z),
+        sweep: [0.0, 0.0, height],
+    })
 }
 
 /// An opening drawn in a wall's vertical plane (a profile's or a cut's): the
@@ -1088,7 +1210,7 @@ fn wall_plane_opening(
     turn: f64,
     offset: f64,
     thickness: f64,
-) -> Option<OpeningPrism> {
+) -> Option<Sketch> {
     if outline.len() < 3 {
         return None;
     }
@@ -1099,5 +1221,10 @@ fn wall_plane_opening(
         u: [cos, sin, 0.0],
         v: [0.0, 0.0, 1.0],
     };
-    OpeningPrism::new(outline, &frame, [sin * thickness, -cos * thickness, 0.0])
+    Some(Sketch {
+        outline: outline.to_vec(),
+        holes: Vec::new(),
+        frame,
+        sweep: [sin * thickness, -cos * thickness, 0.0],
+    })
 }

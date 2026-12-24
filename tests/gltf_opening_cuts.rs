@@ -552,3 +552,61 @@ fn an_opening_that_ends_where_two_solids_of_its_host_meet_leaves_it_closed() {
     assert!(area.iter().all(|a| a.abs() < 1e-4), "open: {area:?}");
     assert!((volume - 68.0).abs() < 1e-3, "{volume}");
 }
+
+/// A 10 by 10 by 1 slab voided by an opening element of `profile`, set `up`
+/// from the slab's bottom and `height` tall.
+fn voided_slab(size: [f64; 3], up: f64, height: f64, profile: ProfileDef) -> IfcModel {
+    let mut opening = element(
+        "IFCOPENINGELEMENT",
+        [0.0, 0.0, up],
+        [1.0, 1.0, height],
+        Some(0),
+    );
+    if let IfcEntity::BuildingElement {
+        extrusion: Some(extrusion),
+        ..
+    } = &mut opening
+    {
+        extrusion.profile_override = Some(profile);
+    }
+    IfcModel {
+        entities: vec![element("IFCSLAB", [0.0; 3], size, None), opening],
+        ..Default::default()
+    }
+}
+
+fn square(side: f64) -> Vec<(f64, f64)> {
+    let h = side / 2.0;
+    vec![(-h, -h), (h, -h), (h, h), (-h, h)]
+}
+
+#[test]
+fn an_opening_buried_in_its_host_leaves_a_cavity() {
+    let profile = ProfileDef::ArbitraryClosed {
+        points: square(2.0),
+    };
+    let model = voided_slab([10.0, 10.0, 1.0], 0.25, 0.5, profile);
+    let volume = drawn_volumes(&model)[&0];
+    assert!((volume - 98.0).abs() < 1e-3, "{volume}");
+}
+
+#[test]
+fn a_small_opening_through_a_wide_thin_plate_is_cut() {
+    let profile = ProfileDef::ArbitraryClosed {
+        points: square(0.1),
+    };
+    let model = voided_slab([22.0, 22.0, 0.05], 0.0, 0.05, profile);
+    let removed = 22.0 * 22.0 * 0.05 - drawn_volumes(&model)[&0];
+    assert!((removed - 5e-4).abs() < 5e-5, "{removed}");
+}
+
+#[test]
+fn a_hollow_openings_middle_stays() {
+    let profile = ProfileDef::ArbitraryWithVoids {
+        points: square(4.0),
+        voids: vec![square(2.0)],
+    };
+    let model = voided_slab([10.0, 10.0, 1.0], 0.0, 1.0, profile);
+    let volume = drawn_volumes(&model)[&0];
+    assert!((volume - 88.0).abs() < 1e-3, "{volume}");
+}
