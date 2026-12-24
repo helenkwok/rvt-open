@@ -3,10 +3,13 @@
 //! An IFC4 export holds the building elements, their types and storeys.
 //! The Revit file holds much more: phases, design options, views, levels,
 //! materials, project information, types no element uses, and every
-//! parameter of each. [`read`] reads them all, and
-//! [`super::graph::IfcxGraph::add_revit_elements`] puts them in the IFCX
-//! file: an element the graph already has gets the parameters it lacks,
-//! any other a node of its own under one `RevitElements` node.
+//! parameter of each. [`read_for_model`] reads them all for the exported
+//! model, and [`super::graph::IfcxGraph::add_revit_elements`] puts them in the
+//! IFCX file: an element the graph already has gets the parameters it lacks,
+//! any other a node of its own under one `RevitElements` node. [`read`] reads
+//! them with no model. Its result is not for that graph: from Revit 2024 on the
+//! model may give an element the GlobalId it stores, which [`read`] does not
+//! know, and the element would become a second node.
 //!
 //! Each element keeps its own parameters (not its type's: those are on the
 //! type's node), grouped and valued as Revit's property sets are
@@ -24,9 +27,9 @@
 //! project and site locations and the internal origin become nodes too.
 //! A type no element names as its type is marked
 //! [`RevitElement::unused_type`]: the IFCX file holds it only on request.
-//! Its node's path is the GlobalId Revit's IFC exporter gives it (as the
-//! research module `revit_global_ids` rebuilds it), so an element an IFC
-//! export holds has the same id in both.
+//! Its node's path is the GlobalId the model gives it, else the one Revit's IFC
+//! exporter derives for it (as the research module `revit_global_ids` rebuilds
+//! it), so an element an IFC export holds has the same id in both.
 
 use super::entities::{Property, PropertyValue};
 use super::revit_property_sets::grouped;
@@ -58,7 +61,9 @@ pub struct RevitElement {
 /// sets would write. Empty for a file whose parameters are not read (before
 /// Revit 2015) or whose ElemTable layout gives no GlobalIds. `named_types`
 /// are types the caller knows an element names (the exported model's
-/// element types): they are not unused.
+/// element types): they are not unused. Each has the GlobalId derived from its
+/// ElementId; for [`super::graph::IfcxGraph::add_revit_elements`] use
+/// [`read_for_model`].
 pub fn read(
     file: &mut RevitFile,
     named_types: &BTreeSet<u64>,
@@ -86,7 +91,7 @@ pub fn read_for_model(file: &mut RevitFile, model: &super::IfcModel) -> Result<V
 
 /// Give each element of `global_ids` that stores another GlobalId the one
 /// `model` writes for it. An element whose own the model gives to another that
-/// stores it takes the one the writer derives for it or, where the model does
+/// stores it, itself in `global_ids` or not, takes the one the writer derives for it or, where the model does
 /// not hold it, one derived from both, so the two stay two nodes.
 fn follow_model(global_ids: &mut BTreeMap<u32, String>, model: &super::IfcModel) {
     let mut written: BTreeMap<u32, (bool, String)> = BTreeMap::new();
@@ -109,9 +114,7 @@ fn follow_model(global_ids: &mut BTreeMap<u32, String>, model: &super::IfcModel)
     }
     let stored: BTreeMap<u32, String> = written
         .iter()
-        .filter(|(id, (revits, global_id))| {
-            *revits && global_ids.get(id).is_some_and(|own| own != global_id)
-        })
+        .filter(|(id, (revits, global_id))| *revits && global_ids.get(id) != Some(global_id))
         .map(|(&id, (_, global_id))| (id, global_id.clone()))
         .collect();
     let taken: BTreeSet<&String> = stored.values().collect();

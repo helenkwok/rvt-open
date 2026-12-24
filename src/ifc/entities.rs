@@ -305,10 +305,10 @@ pub enum IfcEntity {
     /// [`IfcEntity::WallProfileOpening`] is: `outline_feet` in the wall's
     /// vertical plane, extruded `thickness_feet` centred on the plane
     /// `plane_offset_feet` to the axis's left of the placement's origin. It
-    /// is the `number`th opening of its wall, and `cutter_global_id` is the
-    /// GlobalId of the cutting element, which Revit hashes with that number
-    /// and the wall's GlobalId into the opening's own (Revit's IFC exporter's
-    /// `OpeningUtil`). Its `Pset_OpeningElementCommon.Reference` is the type
+    /// is the `number`th opening of its wall. Revit hashes that number, the
+    /// wall's GlobalId and the cutting element's into the opening's own (its
+    /// IFC exporter's `OpeningUtil`): the one the model writes for the cutting
+    /// element or, where that is not exported, `cutter_global_id`. Its `Pset_OpeningElementCommon.Reference` is the type
     /// name of the entity at `reference_from`; `recess` says it does not pass
     /// through the wall; `quantities` says its `Qto_OpeningElementBaseQuantities`
     /// holds `Width` too. `Height` and `Depth` are written on every one whose

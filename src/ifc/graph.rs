@@ -443,7 +443,8 @@ impl IfcxGraph {
         b.finish(model)
     }
 
-    /// Add Revit's own elements ([`super::ifcx_revit_elements`]): an
+    /// Add Revit's own elements, read for the model this graph is of
+    /// ([`super::ifcx_revit_elements::read_for_model`]): an
     /// element whose GlobalId is a node already gets each parameter neither
     /// it nor its type holds; any other element becomes a node of its own,
     /// with its ElementId (`ifc-src::attr::Tag`), its record's class

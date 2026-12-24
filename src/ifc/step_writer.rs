@@ -4662,6 +4662,7 @@ impl StepWriter<'_> {
                     .extend(set.properties.iter().cloned());
             }
         }
+        let cutters = global_ids_by_tag(model);
         for entity in &model.entities {
             let super::entities::IfcEntity::WallCutOpening {
                 host,
@@ -4754,12 +4755,14 @@ impl StepWriter<'_> {
                 format!("IFCLOCALPLACEMENT(#{host_placement},#{opening_axis})"),
             );
             let host_gid = el_id_to_gid.get(host_el_id).copied().unwrap_or_default();
-            let opening_gid = match cutter_global_id {
-                Some(cutter) if !host_gid.is_empty() => crate::revit_global_ids::hashed_global_id(
-                    &format!("Opening:{number}Solid:1{host_gid}{cutter}"),
-                ),
-                _ => gid(&["wall-cut-opening", host_gid, tag]),
-            };
+            let cutter = cutters.get(tag.as_str()).copied();
+            let opening_gid = wall_cut_opening_global_id(
+                model,
+                host_gid,
+                *number,
+                tag,
+                cutter.or(cutter_global_id.as_deref()),
+            );
             let opening_id = self.id();
             self.emit_entity(
                 opening_id,
@@ -6912,13 +6915,52 @@ pub(super) fn building_element_global_ids(model: &IfcModel) -> Vec<Option<String
     element_gids
 }
 
+/// The GlobalId `model.global_ids` gives each element, by its Tag. An element's
+/// first entity is the element: its further pieces have GlobalIds of their own.
+pub(super) fn global_ids_by_tag(model: &IfcModel) -> HashMap<&str, &str> {
+    let mut first: HashMap<&str, usize> = HashMap::new();
+    for (index, entity) in model.entities.iter().enumerate() {
+        if let super::entities::IfcEntity::BuildingElement {
+            type_guid: Some(tag),
+            ..
+        } = entity
+        {
+            first.entry(tag).or_insert(index);
+        }
+    }
+    first
+        .into_iter()
+        .filter_map(|(tag, index)| Some((tag, model.global_ids.elements.get(&index)?.as_str())))
+        .collect()
+}
+
+/// The GlobalId of the `number`th opening cut in the wall whose own is `host`,
+/// hashed as Revit's exporter does with that of the element cutting it: the one
+/// the model writes for it or, where it is not exported, the one the opening
+/// holds. Without either it is generated from the cutter's Tag.
+fn wall_cut_opening_global_id(
+    model: &IfcModel,
+    host: &str,
+    number: u32,
+    tag: &str,
+    cutter: Option<&str>,
+) -> String {
+    match cutter {
+        Some(cutter) if !host.is_empty() => crate::revit_global_ids::hashed_global_id(&format!(
+            "Opening:{number}Solid:1{host}{cutter}"
+        )),
+        _ => generated_global_id(model, &["wall-cut-opening", host, tag]),
+    }
+}
+
 /// The GlobalId the STEP writer gives the `IfcOpeningElement` of an opening
 /// entity, as it makes it below; `element_gids` are
-/// [`building_element_global_ids`]. `None` for any other entity or a host with
-/// no GlobalId.
+/// [`building_element_global_ids`] and `cutters` [`global_ids_by_tag`]. `None`
+/// for any other entity or a host with no GlobalId.
 pub(super) fn opening_global_id(
     model: &IfcModel,
     element_gids: &[Option<String>],
+    cutters: &HashMap<&str, &str>,
     entity: &super::entities::IfcEntity,
 ) -> Option<String> {
     use super::entities::IfcEntity;
@@ -6941,12 +6983,16 @@ pub(super) fn opening_global_id(
             number,
             cutter_global_id,
             ..
-        } => match cutter_global_id {
-            Some(cutter) => crate::revit_global_ids::hashed_global_id(&format!(
-                "Opening:{number}Solid:1{host}{cutter}"
-            )),
-            None => gid(&["wall-cut-opening", host, tag]),
-        },
+        } => {
+            let cutter = cutters.get(tag.as_str()).copied();
+            wall_cut_opening_global_id(
+                model,
+                host,
+                *number,
+                tag,
+                cutter.or(cutter_global_id.as_deref()),
+            )
+        }
         _ => return None,
     })
 }

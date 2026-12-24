@@ -2804,11 +2804,12 @@ pub fn split_single_slab_roofs(model: &mut IfcModel) {
         let part = model.entities.len();
         model.entities.push(slab);
         // Revit's GlobalId of the roof's first slab, its sub-element 2.
-        if let Some(global_id) = model.global_ids.elements.get(&whole).and_then(|roof| {
-            u16::try_from(ROOF_FIRST_SLAB)
-                .ok()
-                .and_then(|index| crate::revit_global_ids::sub_element_global_id(roof, index))
-        }) {
+        if let Some(global_id) = model
+            .global_ids
+            .elements
+            .get(&whole)
+            .and_then(|roof| roof_slab_global_id(roof, 0))
+        {
             model.global_ids.elements.insert(part, global_id);
         }
         if let Some(body) = model.display_bodies.remove(&whole) {
@@ -3610,77 +3611,6 @@ fn revit_model_global_ids(
     if ids.is_empty() {
         return out;
     }
-    let mut first: std::collections::BTreeMap<u32, usize> = Default::default();
-    // Revit's exporter reads no stored GlobalId of a curtain wall.
-    let mut curtain_walls: std::collections::BTreeSet<u32> = Default::default();
-    for (index, entity) in entities.iter().enumerate() {
-        let entities::IfcEntity::BuildingElement {
-            type_guid: Some(tag),
-            ifc_type,
-            ..
-        } = entity
-        else {
-            continue;
-        };
-        let Ok(id) = tag.parse::<u32>() else {
-            continue;
-        };
-        if ifc_type == "IFCCURTAINWALL" {
-            curtain_walls.insert(id);
-        }
-        first.entry(id).or_insert(index);
-    }
-    // An element that stores a GlobalId has that one, unless an element of a
-    // lower id has it: a pipe that is split keeps its parent's in both halves.
-    // One whose own is taken that way has none here, and the writer derives
-    // it. Nor does a stored one stand where the project, a storey or a type
-    // has it.
-    let own_ids = stored_element_global_ids(rf);
-    let types = element_type_ids
-        .values()
-        .chain(file_types.iter().map(|t| &t.id))
-        .chain(element_original_symbols.values())
-        .filter_map(|id| ids.get(id));
-    let above = [&out.project, &out.building, &out.site];
-    let reserved: std::collections::BTreeSet<&String> = types
-        .chain(out.storeys.values())
-        .chain(above.into_iter().flatten())
-        .collect();
-    let mut taken: std::collections::BTreeSet<&str> = Default::default();
-    for (id, index) in &first {
-        let free = |global_id: &&String| !taken.contains(global_id.as_str());
-        let stored = own_ids
-            .get(id)
-            .filter(|own| !curtain_walls.contains(id) && !reserved.contains(own))
-            .filter(free);
-        if let Some(global_id) = stored.or_else(|| ids.get(id).filter(free)) {
-            taken.insert(global_id);
-            out.elements.insert(*index, global_id.clone());
-        }
-    }
-    // A roof's slabs are its sub-elements 2, 3, … in order, as Revit's
-    // export numbers them (every slab of the tiny reference hip and gable
-    // roofs, 2018 to 2027, and of `R2025_Models.zip`'s roofs).
-    for entity in entities {
-        let entities::IfcEntity::Aggregate { whole, parts } = entity else {
-            continue;
-        };
-        let is_roof = matches!(
-            entities.get(*whole),
-            Some(entities::IfcEntity::BuildingElement { ifc_type, .. }) if ifc_type == "IFCROOF"
-        );
-        let Some(roof) = out.elements.get(whole).cloned().filter(|_| is_roof) else {
-            continue;
-        };
-        for (k, &part) in parts.iter().enumerate() {
-            let sub = u16::try_from(k + ROOF_FIRST_SLAB)
-                .ok()
-                .and_then(|index| crate::revit_global_ids::sub_element_global_id(&roof, index));
-            if let Some(global_id) = sub {
-                out.elements.insert(part, global_id);
-            }
-        }
-    }
     for type_id in element_type_ids
         .values()
         .chain(file_types.iter().map(|t| &t.id))
@@ -3746,7 +3676,131 @@ fn revit_model_global_ids(
             out.element_types.insert(*element, global_id.clone());
         }
     }
+    let symbols = element_original_symbols
+        .values()
+        .filter_map(|id| ids.get(id).cloned())
+        .collect();
+    let stored = stored_element_global_ids(rf);
+    give_element_global_ids(&mut out, entities, &ids, &stored, symbols);
     out
+}
+
+/// Give the first entity of each ElementId its GlobalId in `out.elements`, and
+/// each slab of a roof its own. `derived` are the GlobalIds Revit derives from
+/// the ElementIds, `stored` those the elements store. The rest of `out` is
+/// already set.
+///
+/// An element that stores a GlobalId has that one, unless an element of a
+/// lower id has it: a pipe that is split keeps its parent's in both halves.
+/// One whose own is taken that way has none here, and the writer derives it.
+/// Nor does a stored one stand where it is in `reserved` or is one the writers
+/// give the project, the site, the building, a storey, a type, a roof's slab or
+/// a ramp's flight.
+#[doc(hidden)]
+pub fn give_element_global_ids(
+    out: &mut RevitGlobalIds,
+    entities: &[entities::IfcEntity],
+    derived: &std::collections::BTreeMap<u32, String>,
+    stored: &std::collections::BTreeMap<u32, String>,
+    mut reserved: std::collections::BTreeSet<String>,
+) {
+    let mut first: std::collections::BTreeMap<u32, usize> = Default::default();
+    // Revit's exporter reads no stored GlobalId of a curtain wall.
+    let mut curtain_walls: std::collections::BTreeSet<u32> = Default::default();
+    let mut roofs: std::collections::BTreeSet<usize> = Default::default();
+    let mut ramps: std::collections::BTreeSet<usize> = Default::default();
+    for (index, entity) in entities.iter().enumerate() {
+        let entities::IfcEntity::BuildingElement {
+            type_guid: Some(tag),
+            ifc_type,
+            ..
+        } = entity
+        else {
+            continue;
+        };
+        let Ok(id) = tag.parse::<u32>() else {
+            continue;
+        };
+        match ifc_type.as_str() {
+            "IFCCURTAINWALL" => {
+                curtain_walls.insert(id);
+            }
+            "IFCROOF" => {
+                roofs.insert(index);
+            }
+            "IFCRAMP" => {
+                ramps.insert(index);
+            }
+            _ => {}
+        }
+        first.entry(id).or_insert(index);
+    }
+    let slabs: std::collections::BTreeMap<usize, &Vec<usize>> = entities
+        .iter()
+        .filter_map(|entity| match entity {
+            entities::IfcEntity::Aggregate { whole, parts } if roofs.contains(whole) => {
+                Some((*whole, parts))
+            }
+            _ => None,
+        })
+        .collect();
+    // The writers give the project, the site and the building the GlobalIds
+    // derived from the document's history, before those the file stores.
+    reserved.extend(["project", "site", "building"].iter().filter_map(|kind| {
+        crate::revit_global_ids::project_level_global_id(out.history.as_deref()?, kind)
+    }));
+    reserved.extend(
+        [&out.project, &out.site, &out.building]
+            .into_iter()
+            .flatten()
+            .chain(out.storeys.values())
+            .chain(out.types.values())
+            .chain(out.element_types.values())
+            .cloned(),
+    );
+    // What a roof's slabs and a ramp's flight get from either GlobalId their
+    // whole may have. A roof with no slab yet is given one later.
+    for (id, index) in &first {
+        for own in [stored.get(id), derived.get(id)].into_iter().flatten() {
+            if roofs.contains(index) {
+                let count = slabs.get(index).map_or(1, |parts| parts.len().max(1));
+                reserved.extend((0..count).filter_map(|k| roof_slab_global_id(own, k)));
+            } else if ramps.contains(index) {
+                reserved.insert(ramp_flights::flight_global_id(own));
+            }
+        }
+    }
+    let mut taken: std::collections::BTreeSet<&str> = Default::default();
+    for (id, index) in &first {
+        let free = |global_id: &&String| !taken.contains(global_id.as_str());
+        let own = stored
+            .get(id)
+            .filter(|own| !curtain_walls.contains(id) && !reserved.contains(*own))
+            .filter(free);
+        if let Some(global_id) = own.or_else(|| derived.get(id).filter(free)) {
+            taken.insert(global_id);
+            out.elements.insert(*index, global_id.clone());
+        }
+    }
+    // A roof's slabs are its sub-elements 2, 3, … in order, as Revit's
+    // export numbers them (every slab of the tiny reference hip and gable
+    // roofs, 2018 to 2027, and of `R2025_Models.zip`'s roofs).
+    for (roof, parts) in slabs {
+        let Some(roof) = out.elements.get(&roof).cloned() else {
+            continue;
+        };
+        for (k, &part) in parts.iter().enumerate() {
+            if let Some(global_id) = roof_slab_global_id(&roof, k) {
+                out.elements.insert(part, global_id);
+            }
+        }
+    }
+}
+
+/// The GlobalId of the `k`th slab, from 0, of the roof whose own is `roof`.
+fn roof_slab_global_id(roof: &str, k: usize) -> Option<String> {
+    let index = u16::try_from(k + ROOF_FIRST_SLAB).ok()?;
+    crate::revit_global_ids::sub_element_global_id(roof, index)
 }
 
 /// Revit's IFC exporter's sub-element index for a family instance written as its own
