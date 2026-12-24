@@ -53,9 +53,11 @@ pub struct Appearance {
     pub assets: Vec<AppearanceAsset>,
     /// Material and appearance asset records not read, or read only in part,
     /// and why. After them, by number, each partition over the file's stream
-    /// limit ([`crate::reader::OpenLimits::max_stream_bytes`]), whose records
-    /// are not known, then, by element id, each material and appearance asset
-    /// left out because its current record may be in one of those partitions.
+    /// limit ([`crate::reader::OpenLimits::max_stream_bytes`]). Its entry
+    /// stands for every record held only there, as neither their ids nor their
+    /// classes are known. Then, by element id, each material and appearance
+    /// asset known from a copy in a partition that was read, and left out
+    /// because its current record may be in one that was not.
     pub unread: Vec<UnreadAsset>,
 }
 
