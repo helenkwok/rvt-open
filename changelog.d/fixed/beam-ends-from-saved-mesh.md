@@ -7,6 +7,7 @@
   with Revit's exact extents go from 555 to 941 of 942 on Snowdon Towers
   Structural and from 216 to 340 of 372 on the 2024 `rst_basic` (both local
   only), and none on the models scored is further from Revit than before. A
-  beam whose closed mesh has another section is drawn from the mesh. Not
-  fixed: a rolled steel section is still written without its rounded corners,
-  so its volume is a few percent low.
+  beam whose closed mesh has another section or other ends is drawn from the
+  mesh. Not fixed: a sloped beam with curved faces and ends not square to it
+  keeps its body along the line, and a rolled steel section is still written
+  without its rounded corners, so its volume is a few percent low.

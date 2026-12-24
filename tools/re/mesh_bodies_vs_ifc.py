@@ -424,7 +424,7 @@ def score_all(ours, ref, tags):
         workers = cpus
     workers = min(workers, len(tags))
     results = None
-    if workers > 1 and len(tags) >= POOL_FROM:
+    if workers > 1 and len(tags) >= POOL_FROM and "fork" in multiprocessing.get_all_start_methods():
         # The heaviest first, so the last body does not run alone. A forked
         # worker flushes the buffered output it inherits when it ends.
         order = sorted(range(len(tags)), key=lambda i: -(len(ours[tags[i]][2]) + len(ref[tags[i]][2])))

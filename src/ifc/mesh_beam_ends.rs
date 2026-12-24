@@ -11,8 +11,8 @@
 //!
 //! So where that mesh is one closed piece and not the body ([`read`]):
 //!
-//! - a prism cut square at both ends, of the body's own section, is the same
-//!   beam between other ends (500 of the 510). It keeps its line, its section
+//! - a prism cut square at both ends, of the body's own section (its bounds, and
+//!   no less area), is the same beam between other ends (500 of the 510). It keeps its line, its section
 //!   and its extrusion, and only its ends move to the mesh's ([`move_ends`]);
 //! - any other mesh is another body, which the beam is drawn from as a box is:
 //!   the other 10, sloped beams whose record box is over twice their width.
@@ -141,7 +141,8 @@ pub(super) fn read(entity: &IfcEntity, primitives: &[Primitive]) -> Option<BeamM
     };
     let (start, direction, length) = run(entity)?;
     let placement = Placement::new(*location_feet, *rotation_radians);
-    let body: Vec<[f64; 3]> = body_mesh(element_body(entity, &[])?)?
+    let drawn = body_mesh(element_body(entity, &[])?)?;
+    let body: Vec<[f64; 3]> = drawn
         .vertices
         .iter()
         .map(|p| sub(placement.apply(*p), start))
@@ -181,9 +182,10 @@ pub(super) fn read(entity: &IfcEntity, primitives: &[Primitive]) -> Option<BeamM
     });
     let shifts = [first, last - length].map(|shift| if same(shift, 0.0) { 0.0 } else { shift });
     // The closed piece is asked last: it is the test that costs the most.
-    if (same_section && shifts == [0.0; 2]) || one_piece_volume(&triangles).is_none() {
+    if same_section && shifts == [0.0; 2] {
         return None;
     }
+    let volume = one_piece_volume(&triangles)?;
     // Every face is one of the two ends or runs along the beam. Its corners
     // are not enough to say so: a curved face, a rolled section's fillet, is
     // saved with corners along its length too.
@@ -194,7 +196,28 @@ pub(super) fn read(entity: &IfcEntity, primitives: &[Primitive]) -> Option<BeamM
             || along.iter().all(|&at| same(at, last))
             || dot(normal, direction).abs() <= ALONG_COSINE * dot(normal, normal).sqrt()
     });
-    if same_section && square {
+    // Both are then prisms, so volume over run is section area. Bounds alone
+    // let a cut corner or a void through; a mesh may hold more than the body
+    // (a rolled section's fillets), never less.
+    let holds_section = || {
+        let drawn_volume = drawn
+            .triangles
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| body[i as usize]);
+                dot(a, cross(b, c))
+            })
+            .sum::<f64>()
+            .abs()
+            / 6.0;
+        let extent = |axis| {
+            let (low, high) = span(body.iter().copied(), axis);
+            high - low
+        };
+        volume / (last - first)
+            >= drawn_volume / length - 2.0 * SAME_FEET * (extent(across) + extent(up))
+    };
+    if same_section && square && holds_section() {
         return Some(BeamMesh::Ends(shifts));
     }
     // A cut at a slant across a curved face is drawn by the release that saved

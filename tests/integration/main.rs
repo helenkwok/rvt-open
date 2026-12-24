@@ -79,6 +79,8 @@ mod assoc_levels_2027;
 mod beam_box_section;
 #[path = "../beam_ends.rs"]
 mod beam_ends;
+#[path = "../beam_mesh_section.rs"]
+mod beam_mesh_section;
 #[path = "../beam_reference_levels.rs"]
 mod beam_reference_levels;
 #[path = "../beam_storeys.rs"]

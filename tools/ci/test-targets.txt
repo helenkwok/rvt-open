@@ -231,6 +231,7 @@ contract  builtin_catalog_sources
 contract  cut_mesh_quantities
 contract  field_type_coverage
 contract  hermite_surface_faces
+contract  beam_mesh_section
 contract  ifc_synthetic_project
 contract  ifc_synthetic_structural
 contract  json_schema_contracts

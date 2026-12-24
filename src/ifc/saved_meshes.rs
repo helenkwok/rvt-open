@@ -87,6 +87,20 @@ pub const BODY_ENDS_SOURCE_PROPERTY: &str = "BodyEndsSource";
 /// of the beam's line.
 const MESH_BEAM_ENDS_REVIT_VERSIONS: std::ops::RangeInclusive<u32> = 2023..=2027;
 
+/// What a beam's saved mesh says of its body, for `tests/beam_mesh_section.rs`:
+/// nothing, another body (`Some(None)`), or the same beam between other ends.
+#[doc(hidden)]
+pub fn beam_mesh_ends(
+    entity: &IfcEntity,
+    primitives: serde_json::Value,
+) -> Option<Option<[f64; 2]>> {
+    let primitives: Vec<Primitive> = serde_json::from_value(primitives).ok()?;
+    mesh_beam_ends::read(entity, &primitives).map(|read| match read {
+        BeamMesh::Ends(shifts) => Some(shifts),
+        BeamMesh::Other => None,
+    })
+}
+
 /// The record-geometry property that says an element of the Roofs category is
 /// written as another entity than `IfcRoof` by its "Export to IFC As" value
 /// (the BIM4LCA timber office's 8 roofs written as `IfcSlab`). It is the
