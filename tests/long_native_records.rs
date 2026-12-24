@@ -7,6 +7,7 @@
 //! The files are built here: a schema of a few classes, the element index and
 //! one partition with one group, in Revit 2023's framing.
 
+use crate::stream_size_guards::paged;
 use rvt::RevitFile;
 use rvt::research::native_document::{self, DEFAULT_GRAPH_VALUES, Options, Record};
 use std::io::Write;
@@ -114,6 +115,14 @@ const CLASSES: &[(&str, Fields)] = &[
             ("m_objects", POINTER_ARRAY, ""),
         ],
     ),
+    (
+        "MaterialElem",
+        &[
+            ("m_id", INLINE, "ElementId"),
+            ("m_pMaterial", NEW_POINTER, ""),
+        ],
+    ),
+    ("Material", &[]),
 ];
 
 fn tag(name: &str) -> u16 {
@@ -167,9 +176,39 @@ fn gzip(bytes: &[u8]) -> Vec<u8> {
     encoder.finish().expect("a Vec takes any write")
 }
 
+/// A partition of one group, or of none where it holds no records.
+fn partition(records: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let mut group = Bytes::default();
+    for (id, body) in records {
+        let length = body.len() as u32;
+        group = group.u32(*id).u32(0).u32(length).raw(body).u32(length);
+    }
+    let mut out = Bytes::default().raw(&[0; 8]);
+    if !records.is_empty() {
+        let member = gzip(&group.0);
+        out = out
+            .u16(tag("SegmentMarker"))
+            .u32(4)
+            .u32(records.len() as u32)
+            .u32(8 + member.len() as u32)
+            .u32(records.iter().map(|(_, body)| body.len()).sum::<usize>() as u32)
+            .raw(&102u64.to_le_bytes())
+            .raw(&member);
+    }
+    out.u16(tag("ContentMarker")).u32(0).u32(u32::MAX).0
+}
+
 /// A Revit 2023 file whose elements 1, 2, ... have `bodies` as their records.
 fn file(bodies: &[Vec<u8>]) -> Vec<u8> {
-    let count = bodies.len() as u32;
+    let records = (1..).zip(bodies.iter().cloned()).collect();
+    partitioned_file(&vec![0; bodies.len()], &[records])
+}
+
+/// A Revit 2023 file with `partitions` as its `Partitions/0`, `Partitions/1`,
+/// ..., each the records it holds by element id. The current record of element
+/// 1, 2, ... is in the partition `routes` gives, where that holds one.
+pub(crate) fn partitioned_file(routes: &[u32], partitions: &[Vec<(u32, Vec<u8>)>]) -> Vec<u8> {
+    let count = routes.len() as u32;
     let history = Bytes::default()
         .u16(tag("DocumentHistory"))
         .u32(0)
@@ -177,9 +216,10 @@ fn file(bodies: &[Vec<u8>]) -> Vec<u8> {
         .raw(&[7; 16])
         .u32(0);
     let mut index = Bytes::default().u16(tag("ElemTable")).u32(count);
-    for id in 1..=count {
+    for (id, route) in (1..).zip(routes) {
         // The id, the original id, three episodes, no owner, no partition.
-        for value in [id, id, 0, 0, 0, u32::MAX, 0] {
+        // The second episode, the last change, routes to its partition.
+        for value in [id, id, 0, *route, 0, u32::MAX, 0] {
             index = index.u32(value);
         }
     }
@@ -191,31 +231,16 @@ fn file(bodies: &[Vec<u8>]) -> Vec<u8> {
         .u32(0);
     let mut increments = Bytes::default().u16(tag("DocumentIncrementTable"));
     for _ in ["global", "local"] {
-        // One row: greatest episode 0 of 1, every element, no versions.
-        for value in [1, 0, 1, count, 0] {
-            increments = increments.u32(value);
+        increments = increments.u32(partitions.len() as u32);
+        // A row for each partition: its own episode as the greatest, the
+        // episodes up to it, a count of elements, no versions.
+        for episode in 0..partitions.len() as u32 {
+            for value in [episode, episode + 1, count, 0] {
+                increments = increments.u32(value);
+            }
         }
     }
     let increments = increments.u32(0).u32(0);
-
-    let mut group = Bytes::default();
-    for (id, body) in (1..).zip(bodies) {
-        let length = body.len() as u32;
-        group = group.u32(id).u32(0).u32(length).raw(body).u32(length);
-    }
-    let member = gzip(&group.0);
-    let partition = Bytes::default()
-        .raw(&[0; 8])
-        .u16(tag("SegmentMarker"))
-        .u32(4)
-        .u32(count)
-        .u32(8 + member.len() as u32)
-        .u32(bodies.iter().map(Vec::len).sum::<usize>() as u32)
-        .raw(&102u64.to_le_bytes())
-        .raw(&member)
-        .u16(tag("ContentMarker"))
-        .u32(0)
-        .u32(u32::MAX);
 
     let info: Vec<u8> = "2023  20230101_0000(x64)"
         .encode_utf16()
@@ -232,8 +257,14 @@ fn file(bodies: &[Vec<u8>]) -> Vec<u8> {
         ("/Global/History", global(history)),
         ("/Global/ElemTable", global(index)),
         ("/Global/DocumentIncrementTable", global(increments)),
-        ("/Partitions/0", partition.0),
-    ] {
+    ]
+    .into_iter()
+    .map(|(path, bytes)| (path.to_string(), bytes))
+    .chain(
+        (0..)
+            .zip(partitions)
+            .map(|(number, records)| (format!("/Partitions/{number}"), paged(&partition(records)))),
+    ) {
         let mut stream = cfb.create_stream(path).expect("create a stream");
         stream.write_all(&bytes).expect("write a stream");
     }
@@ -251,6 +282,26 @@ fn bytes_record(id: u32, count: usize) -> Vec<u8> {
     let mut body = record("Bytes", id).u32(count as u32).raw(&vec![0; count]).0;
     *body.last_mut().expect("a body") = 9;
     body
+}
+
+/// A `MaterialElem` and its material, which has no fields here.
+pub(crate) fn material_record(id: u32) -> Vec<u8> {
+    let pointer = Bytes::default().u32(u32::MAX).u16(tag("Material")).0;
+    record("MaterialElem", id).raw(&pointer).0
+}
+
+/// A record of `count` bytes that hardly compress.
+pub(crate) fn noise_record(id: u32, count: usize) -> Vec<u8> {
+    let mut state = 0x9e37_79b9_u32;
+    let noise: Vec<u8> = (0..count)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as u8
+        })
+        .collect();
+    record("Bytes", id).u32(count as u32).raw(&noise).0
 }
 
 /// A record with two arrays of objects that have no fields, so no bytes.

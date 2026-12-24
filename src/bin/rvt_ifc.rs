@@ -704,7 +704,7 @@ fn run(args: Args) -> anyhow::Result<()> {
             Ok(appearance) => {
                 if !appearance.unread.is_empty() {
                     eprintln!(
-                        "rvt-ifc: warning: {} material or appearance asset records not read in full (listed under \"unread\")",
+                        "rvt-ifc: warning: {} material or appearance asset records or partitions not read in full (listed under \"unread\")",
                         appearance.unread.len()
                     );
                 }

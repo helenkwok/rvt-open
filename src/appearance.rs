@@ -13,11 +13,11 @@
 //!
 //! [`read`] keeps every property and every field of the stored objects,
 //! names and kinds as saved, with values as JSON: nothing is dropped or
-//! translated. What it cannot read is listed in the `unread` field of [`Appearance`]
-//! (a record) or of the [`Asset`] or [`AssetProperty`] (an entry of one of its
-//! lists, at its saved position). The
-//! images a bitmap names are not in the file (they are paths into a material
-//! library); only a swatch is.
+//! translated. What it cannot read is listed in the `unread` field of
+//! [`Appearance`] (a record, or a partition over the file's stream limit) or
+//! of the [`Asset`] or [`AssetProperty`] (an entry of one of its lists, at its
+//! saved position). The images a bitmap names are not in the file (they are
+//! paths into a material library); only a swatch is.
 
 use crate::graph_value::Fv;
 use crate::native_parameters::ObjectGraph;
@@ -52,7 +52,12 @@ pub struct Appearance {
     /// Every appearance asset read, by element id.
     pub assets: Vec<AppearanceAsset>,
     /// Material and appearance asset records not read, or read only in part,
-    /// and why.
+    /// and why. After them, by number, each partition over the file's stream
+    /// limit ([`crate::reader::OpenLimits::max_stream_bytes`]). Its entry
+    /// stands for every record held only there, as neither their ids nor their
+    /// classes are known. Then, by element id, each material and appearance
+    /// asset known from a copy in a partition that was read, and left out
+    /// because its current record may be in one that was not.
     pub unread: Vec<UnreadAsset>,
 }
 
@@ -170,12 +175,14 @@ pub struct Swatch {
     pub fields: Map<String, Value>,
 }
 
-/// A material or appearance asset record not read, or read only in part.
+/// A material or appearance asset record not read, or read only in part, or a
+/// partition not read.
 #[derive(Debug, Clone, Serialize)]
 pub struct UnreadAsset {
-    /// The element id.
+    /// The element id; 0, which no element has, for a partition.
     pub element_id: u64,
-    /// The record's class.
+    /// The record's class, empty where it is not known; for a partition, its
+    /// stream name (`Partitions/12`).
     pub class: String,
     /// Why.
     pub reason: String,
@@ -352,7 +359,7 @@ pub fn read(file: &mut RevitFile) -> anyhow::Result<Appearance> {
         ..Default::default()
     };
     let mut out = Appearance::default();
-    native_document::extract(file, &options, |r| {
+    let summary = native_document::extract(file, &options, |r| {
         let class = r.class_name.as_deref().unwrap_or("");
         match &r.graph {
             Some(g) => out.ingest(r.identity.element_id, class, g),
@@ -364,6 +371,20 @@ pub fn read(file: &mut RevitFile) -> anyhow::Result<Appearance> {
         }
         Ok(())
     })?;
+    for partition in &summary.unread_partitions {
+        out.unread(
+            0,
+            &format!("Partitions/{partition}"),
+            "partition not read: over the stream limit",
+        );
+    }
+    for &id in &summary.routed_to_unread_partitions {
+        out.unread(
+            id,
+            "",
+            "not read: its current record may be in a partition over the stream limit",
+        );
+    }
     Ok(out)
 }
 
