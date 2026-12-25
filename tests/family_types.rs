@@ -23,7 +23,7 @@ mod common;
 use rvt::RevitFile;
 use rvt::elements::parameters::{family_types_lossy, saved_parameters_lossy};
 use rvt::research::graph_value::Fv;
-use rvt::research::native_family_types::{FamilyType, Target, types};
+use rvt::research::native_family_types::{FamilyType, Target, own_family, types};
 use rvt::research::native_index::{route_episode, storage_increments};
 use rvt::research::native_parameter_definitions::Definition;
 use rvt::walker;
@@ -312,6 +312,43 @@ fn a_name_repeated_past_the_text_budget_is_refused() {
         40
     );
     let error = read(1_000_000).unwrap_err().to_string();
+    assert!(error.contains("text budget"), "{error}");
+}
+
+/// Where one record is read as the family's own, another that did not decode
+/// is told and the one read is kept.
+#[test]
+fn an_unread_family_record_beside_the_one_read_is_a_warning() {
+    let nested = BTreeSet::from([2, 4]);
+    let unread = BTreeMap::from([(3, "bad".to_string()), (4, "nested".to_string())]);
+    let read = own_family(vec![(1, "own"), (2, "nested")], &nested, &unread);
+    let (family, warnings) = read.unwrap().expect("the one record");
+    assert_eq!(family, "own");
+    assert_eq!(warnings, ["Family record 3 not read: bad"]);
+
+    let none = BTreeMap::new();
+    for candidates in [vec![], vec![(1, "a"), (5, "b")]] {
+        let error = own_family(candidates.clone(), &nested, &unread).unwrap_err();
+        assert_eq!(error.to_string(), "Family record 3 not read: bad");
+        assert!(own_family(candidates, &nested, &none).unwrap().is_none());
+    }
+}
+
+/// Type names count toward the text budget, with or without parameters.
+#[test]
+fn type_names_past_the_text_budget_are_refused() {
+    let table = |count: usize| {
+        let name = "x".repeat(1 << 20);
+        let pair = || {
+            let slots = Fv::from_value(&json!({ "m_params": [] }));
+            Fv::from_pairs([("name", Fv::from(name.as_str())), ("params", slots)])
+        };
+        let pairs = Fv::Array((0..count).map(|_| pair()).collect());
+        Fv::from_pairs([("m_idx", Fv::from_value(&json!(0))), ("m_pairs", pairs)])
+    };
+    let read = |count| types(7, &table(count), None, &BTreeMap::new(), &BTreeMap::new());
+    assert_eq!(read(2).unwrap().len(), 2);
+    let error = read(257).unwrap_err().to_string();
     assert!(error.contains("text budget"), "{error}");
 }
 

@@ -428,14 +428,16 @@ pub fn saved_parameters_lossy(
 /// `unresolved_parameter_ids` of its slots with no definition in the file,
 /// the built-in ones. `None` with no diagnostics for a file that is not a
 /// family of Revit 2015 to 2027; when the records cannot be read, `None` and
-/// a `family-types-unread` warning.
+/// a `family-types-unread` warning. The same warning comes with the types when
+/// another `Family` record that may be the family's own does not decode.
 pub fn family_types_lossy(
     file: &mut crate::RevitFile,
 ) -> crate::parse_mode::Decoded<Option<Vec<serde_json::Value>>> {
     match crate::native_family_types::read(file) {
-        Ok(read) => crate::parse_mode::Decoded::complete(read.map(|family| {
+        Ok(None) => crate::parse_mode::Decoded::complete(None),
+        Ok(Some(family)) => {
             let types = family.types.iter();
-            types
+            let types = types
                 .map(|t| {
                     serde_json::json!({
                         "name": t.name,
@@ -448,8 +450,19 @@ pub fn family_types_lossy(
                         "unresolved_parameter_ids": t.unresolved_parameter_ids,
                     })
                 })
-                .collect()
-        })),
+                .collect();
+            if family.warnings.is_empty() {
+                return crate::parse_mode::Decoded::complete(Some(types));
+            }
+            let mut diagnostics = crate::parse_mode::Diagnostics::default();
+            for warning in family.warnings {
+                diagnostics.warn(crate::parse_mode::Warning::new(
+                    "family-types-unread",
+                    warning,
+                ));
+            }
+            crate::parse_mode::Decoded::partial(Some(types), diagnostics)
+        }
         Err(error) => {
             let mut diagnostics = crate::parse_mode::Diagnostics::default();
             diagnostics.warn(crate::parse_mode::Warning::new(

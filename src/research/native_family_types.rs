@@ -62,6 +62,9 @@ pub struct FamilyTypes {
     /// The element id of the family's own `Family` record.
     pub family_id: i64,
     pub types: Vec<FamilyType>,
+    /// The other `Family` records that may be the family's own and did not
+    /// decode, one line each.
+    pub warnings: Vec<String>,
 }
 
 /// A `Family` record's type table, as read in the extraction.
@@ -80,8 +83,10 @@ struct Candidate {
 const TEXT_BUDGET: usize = 256 * 1024 * 1024;
 
 /// The types of the family `file` is, or `None` where no record is the
-/// family's own (a project, or a release whose records are not read). An
-/// error where a `Family` record that may be it does not decode.
+/// family's own (a project, or a release whose records are not read). Where
+/// a `Family` record that may be it does not decode: an error if no one record
+/// is read as the family's own, and otherwise a line in
+/// [`FamilyTypes::warnings`].
 pub fn read(file: &mut RevitFile) -> Result<Option<FamilyTypes>> {
     if !native_document::NATIVE_RELEASES.contains(&file.layout_release()?) {
         return Ok(None);
@@ -174,11 +179,8 @@ pub fn read(file: &mut RevitFile) -> Result<Option<FamilyTypes>> {
         }
         Ok(())
     })?;
-    let mut own = candidates.into_iter().filter(|c| !nested.contains(&c.id));
-    let (Some(family), None) = (own.next(), own.next()) else {
-        if let Some((id, why)) = unread.iter().find(|(id, _)| !nested.contains(id)) {
-            anyhow::bail!("Family record {id} not read: {why}");
-        }
+    let candidates = candidates.into_iter().map(|c| (c.id, c)).collect();
+    let Some((family, warnings)) = own_family(candidates, &nested, &unread)? else {
         return Ok(None);
     };
     // An ElementId names a material by its name, and a nested family's type
@@ -197,7 +199,35 @@ pub fn read(file: &mut RevitFile) -> Result<Option<FamilyTypes>> {
     Ok(Some(FamilyTypes {
         family_id: family.id,
         types,
+        warnings,
     }))
+}
+
+/// The one of `candidates`, `Family` records by element id, that no
+/// `FamilySurrogate` names in `nested`, with a line for each record of `unread`
+/// (the `Family` records that did not decode, with why) it does not name
+/// either. `None` where there is not exactly one such candidate, and an error
+/// instead where one of `unread` may then be the family's own.
+pub fn own_family<T>(
+    candidates: Vec<(i64, T)>,
+    nested: &BTreeSet<i64>,
+    unread: &BTreeMap<i64, String>,
+) -> Result<Option<(T, Vec<String>)>> {
+    let warnings: Vec<String> = unread
+        .iter()
+        .filter(|(id, _)| !nested.contains(id))
+        .map(|(id, why)| format!("Family record {id} not read: {why}"))
+        .collect();
+    let mut own = candidates
+        .into_iter()
+        .filter(|(id, _)| !nested.contains(id));
+    let (Some((_, family)), None) = (own.next(), own.next()) else {
+        if let Some(warning) = warnings.first() {
+            anyhow::bail!("{warning}");
+        }
+        return Ok(None);
+    };
+    Ok(Some((family, warnings)))
 }
 
 /// What an ElementId value names.
@@ -244,6 +274,13 @@ pub fn types(
         if !named(pair) && !only_blank {
             continue;
         }
+        let name = if named(pair) {
+            text = text.saturating_add(name.len());
+            ensure!(text <= TEXT_BUDGET, "family type text budget exceeded");
+            Some(name.to_string())
+        } else {
+            None
+        };
         let slots = pair["params"]["m_params"]
             .as_array()
             .context("family type slots absent")?;
@@ -307,7 +344,7 @@ pub fn types(
             parameters.push(value);
         }
         result.push(FamilyType {
-            name: named(pair).then(|| name.to_string()),
+            name,
             current: only_blank || current.is_some_and(|c| usize::try_from(c).ok() == Some(index)),
             parameters,
             unresolved_parameter_ids: unresolved,
