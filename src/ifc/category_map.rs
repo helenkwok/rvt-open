@@ -911,6 +911,12 @@ pub const EXPORT_OVERRIDE_TARGETS: &[Mapping] = &[
         ifc_type: "IFCPIPESEGMENT",
         predefined_type: None,
     },
+    // a chair that a contributor's Revit 2020 file sets so.
+    Mapping {
+        revit_class: "IfcBuildingElementProxy",
+        ifc_type: "IFCBUILDINGELEMENTPROXY",
+        predefined_type: None,
+    },
 ];
 
 /// The Revit classes an [`EXPORT_OVERRIDE_TARGETS`] value is acted on for,
@@ -928,6 +934,7 @@ const OVERRIDE_CLASS_LIMITS: &[(&str, &[&str])] = &[
         &["Floor", "Furniture", "Planting", "SpecialtyEquipment"],
     ),
     ("IfcPipeSegment", &["Gutter"]),
+    ("IfcBuildingElementProxy", &["Furniture"]),
 ];
 
 /// The Revit classes an [`EXPORT_OVERRIDE_TARGETS`] value is not acted on for,

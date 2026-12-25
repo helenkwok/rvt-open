@@ -136,7 +136,11 @@ override, applied where it names `IfcShadingDevice`, `IfcSlab`, `IfcCovering`,
 `IfcAirTerminal`, `IfcElectricAppliance`, `IfcStair` or `IfcDoor`,
 `IfcGeographicElement` on a floor, furniture, planting or specialty equipment
 and Revit's exporter acts on it (not on a 2024 file's curtain walls or its wall sweeps),
-with the values not applied listed in the diagnostics. With `--revit-property-sets`, each element's
+`IfcBuildingElementProxy` on furniture,
+with the values not applied listed in the diagnostics. On Revit 2015 to 2022, where these are
+parameters of the user's own, `IfcExportAs`, `IfcExportType` and `IfcType` are read by their names on
+the element or its type, and furniture, railings and roofs without a predefined type get
+`NOTDEFINED`. With `--revit-property-sets`, each element's
 named saved parameters in Revit's own property sets, one per parameter group (the set
 names, grouping and values measured on Autodesk's Snowdon Towers HVAC, Site and Architectural, locally, and on the R2025 sample models, in CI). With
 `--revit-set-placement`, also the properties Revit's own exporter writes where IFC4's definitions do not:

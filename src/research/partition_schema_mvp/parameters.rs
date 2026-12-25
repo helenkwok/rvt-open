@@ -245,6 +245,10 @@ fn named_field(
 /// parameters on the releases in [`NATIVE_NAMED_PARAMETER_REVIT_VERSIONS`].
 /// A qualified name is read before a bare one; a bare name
 /// fills the property of each standard set that defines it.
+///
+/// On [`NAMED_EXPORT_PARAMETER_REVIT_VERSIONS`] the same pass gives each element
+/// the class and the predefined type that its parameters set
+/// ([`named_export_values`]), where the schema's export parameters gave none.
 pub(super) fn attach_native_named_parameters<'a>(
     rf: &mut RevitFile,
     revit_version: u32,
@@ -263,7 +267,18 @@ pub(super) fn attach_native_named_parameters<'a>(
     if ids.is_empty() {
         return;
     }
-    let Ok(saved) = read_property_values(rf, &ids, names_a_property, takes_type_value) else {
+    let by_name = NAMED_EXPORT_PARAMETER_REVIT_VERSIONS.contains(&revit_version);
+    let read = if by_name {
+        read_property_values(
+            rf,
+            &ids,
+            |name| names_a_property(name) || NamedExportParameter::of(name).is_some(),
+            |name| takes_type_value(name) || NamedExportParameter::of(name).is_some(),
+        )
+    } else {
+        read_property_values(rf, &ids, names_a_property, takes_type_value)
+    };
+    let Ok(saved) = read else {
         return;
     };
     let is_external_suffix = format!(".{IS_EXTERNAL_PARAMETER_NAME}");
@@ -274,6 +289,10 @@ pub(super) fn attach_native_named_parameters<'a>(
         let mut qualified: Vec<(String, Kind, &crate::graph_value::Fv)> = Vec::new();
         let mut bare: Vec<(String, Kind, &crate::graph_value::Fv)> = Vec::new();
         let mut flags: Vec<(String, bool)> = Vec::new();
+        if by_name {
+            let (entity, predefined) = named_export_values(parameters);
+            push_export_override(element, revit_version, entity, predefined);
+        }
         for parameter in parameters {
             let Some(name) = parameter.name.as_deref() else {
                 continue;
@@ -326,6 +345,78 @@ pub(super) fn attach_native_named_parameters<'a>(
             }
         }
     }
+}
+
+/// A parameter that sets what an element exports as before Revit 2023. That release has
+/// built-in ones for it. Until then they're shared parameters that the user adds, and
+/// revit-ifc's `ExporterUtil` (CLEANROOM.md source 5) finds them by their names, whatever the
+/// case and the spaces, on the element first and then on its type, where the name may end in
+/// `[Type]`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NamedExportParameter {
+    /// `IfcExportAs`: the class, and after a dot the predefined type.
+    Class,
+    /// `IfcExportType`: the predefined type.
+    Type,
+    /// `IfcType`: what `IfcExportType` was called before.
+    OldType,
+}
+
+impl NamedExportParameter {
+    fn of(name: &str) -> Option<Self> {
+        let name = name.replace(' ', "").to_ascii_lowercase();
+        match name.strip_suffix("[type]").unwrap_or(&name) {
+            "ifcexportas" => Some(Self::Class),
+            "ifcexporttype" => Some(Self::Type),
+            "ifctype" => Some(Self::OldType),
+            _ => None,
+        }
+    }
+}
+
+/// The class and the predefined type that the `IfcExportAs`, `IfcExportType` and
+/// `IfcType` parameters among an element's and its type's `parameters` set.
+///
+/// `IfcExportType` counts by itself, as in Revit 2020's own export. The exporters
+/// 20.3.3 to 22.7 put the category's default in its place, by their source, which
+/// the ones for Revit 2023 and later no longer do.
+pub fn named_export_values(
+    parameters: &[crate::native_element_parameters::ElementParameter],
+) -> (Option<String>, Option<String>) {
+    use crate::native_element_parameters::ParameterLevel;
+    let text_at = |wanted: NamedExportParameter, level: ParameterLevel| {
+        parameters
+            .iter()
+            .filter(|parameter| parameter.level == level)
+            .filter(|parameter| {
+                let name = parameter.name.as_deref();
+                name.and_then(NamedExportParameter::of) == Some(wanted)
+            })
+            .find_map(|parameter| parameter.value.as_str().filter(|text| !text.is_empty()))
+    };
+    let text = |wanted| {
+        text_at(wanted, ParameterLevel::Instance).or_else(|| text_at(wanted, ParameterLevel::Type))
+    };
+    let class_at = |level| {
+        let text = text_at(NamedExportParameter::Class, level)?;
+        Some(text.split('.').next()?.trim().to_string())
+    };
+    let own = crate::partition_ifc_export_overrides::ExportParameters {
+        export_as: class_at(ParameterLevel::Instance),
+        ..Default::default()
+    };
+    let of_type = crate::partition_ifc_export_overrides::ExportParameters {
+        type_export_as: class_at(ParameterLevel::Type),
+        ..Default::default()
+    };
+    let after_the_dot = || Some(text(NamedExportParameter::Class)?.split('.').nth(1)?.trim());
+    let predefined = text(NamedExportParameter::Type)
+        .or_else(|| text(NamedExportParameter::OldType))
+        .or_else(after_the_dot);
+    (
+        own.effective_export_as(Some(&of_type)),
+        predefined.map(str::to_string),
+    )
 }
 
 /// Whether a parameter named `name` is one whose type's value

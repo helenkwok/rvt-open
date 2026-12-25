@@ -79,7 +79,7 @@ fi
 
 is_valid_corpus() {
   case "$1" in
-    none | samples | autodesk-samples | revit2024 | project | nordic | r2025 | sample-projects | family-2014 | family-blend) return 0 ;;
+    none | samples | autodesk-samples | revit2024 | project | nordic | r2025 | sample-projects | family-2014 | family-blend | furniture-2020) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -114,6 +114,7 @@ corpus_available() {
     sample-projects) [ -n "${RVT_SAMPLE_PROJECTS_DIR:-}" ] ;;
     family-2014) [ -n "${RVT_FAMILY_2014_DIR:-}" ] ;;
     family-blend) [ -n "${RVT_FAMILY_BLEND_DIR:-}" ] ;;
+    furniture-2020) [ -n "${RVT_FURNITURE_2020_DIR:-}" ] ;;
     *) return 1 ;;
   esac
 }
