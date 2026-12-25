@@ -492,8 +492,13 @@ pub fn read(file: &mut RevitFile) -> Result<ViewCatalog> {
     })
 }
 
-fn view(id: u64, class: &str, fields: &Value, viewers: &BTreeMap<u64, Value>,
-    annotation_crops: &BTreeMap<u64, AnnotationCrop>,) -> Option<View> {
+fn view(
+    id: u64,
+    class: &str,
+    fields: &Value,
+    viewers: &BTreeMap<u64, Value>,
+    annotation_crops: &BTreeMap<u64, AnnotationCrop>,
+) -> Option<View> {
     let viewer_id = id_of(fields, "m_viewerId");
     let viewer = viewer_id.and_then(|viewer_id| {
         let margins = annotation_crops.get(&viewer_id).copied();
