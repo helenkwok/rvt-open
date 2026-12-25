@@ -167,6 +167,8 @@ mod export_as_2018_2023;
 mod export_conventions;
 #[path = "../export_decisions_counts.rs"]
 mod export_decisions_counts;
+#[path = "../export_parameters_before_2023.rs"]
+mod export_parameters_before_2023;
 #[path = "../family_2014_extrusions.rs"]
 mod family_2014_extrusions;
 #[path = "../family_blend_transitions.rs"]
