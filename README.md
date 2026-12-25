@@ -28,6 +28,7 @@ cargo build --release
     --ifcx out.ifcx --frag out.frag --usda out.usda --usdc out.usdc
 ./target/release/rvt-ifc my-project.rvt -o out.ifc --guid-namespace "my-company ids"   # namespace of generated GlobalIds
 ./target/release/rvt-gltf my-project.rvt -o out.glb
+./target/release/rvt-elements my-project.rvt --all > all.json    # every element saved in the file: class, UniqueId, level, phases, owner
 ./target/release/rvt-sheet my-project.rvt -o plan.svg
 ./target/release/rvt-schedule my-project.rvt                   # element and room schedules as CSV
 ```
