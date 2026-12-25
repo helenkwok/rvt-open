@@ -171,6 +171,17 @@ named after it with its ElementId in brackets, spaces as underscores
 (`d`). Vertices are written for every placed element, so the file is larger
 than the instanced glb.
 
+## Render appearances and their textures
+
+`rvt-ifc --appearance <file>` writes every material's render appearance
+asset as JSON, as stored. In Rust, `rvt::appearance::read` gives the same
+record, and `Asset::textures` reads the images in one of its assets: the
+property each is connected to, the image names or paths, the size and offset
+in feet, the turn in degrees and whether it repeats. Lengths are converted
+from the unit saved with them, a unit identifier from Revit 2021 and a unit
+number before, and the older `unifiedbitmap_` property names are read where
+the `texture_` ones are absent. The file holds an image's name, not the image.
+
 ## Run report
 
 `rvt-ifc --report run.json` writes it for one conversion; `rvt-batch` writes
