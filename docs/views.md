@@ -27,8 +27,9 @@ elevations as well as 3D views, also carries that frame as stored
 looking directions. The crop box is in its coordinates. The crop box keeps
 each of its six sides' own `m_boundActive` flag (`CropBox::active`): a side
 that is not active does not bound the view, and a section whose far clip is
-off has `z_max` inactive. Where the annotation crop is on, the view carries its
-four margins (`Viewer::annotation_crop`), in feet on the sheet.
+off has `z_max` inactive. Where the annotation crop is on and its four margins
+are read, the view carries them (`Viewer::annotation_crop`), in feet on the
+sheet.
 
 A sheet is a `DBViewDrafting` record with an `m_sheetNumber`: its number, name,
 date, drawn-by, checked-by, designed-by, approved-by and issue-date fields,

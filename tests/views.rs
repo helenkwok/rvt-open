@@ -76,6 +76,14 @@ fn office_views_sheets_and_viewports_are_read() {
                 .any(|candidate| candidate.id == viewport.id),
             "the sheet lists its viewport"
         );
+        assert_eq!(
+            viewport.center,
+            viewport
+                .crop
+                .and_then(|crop| viewport.on_sheet(crop.center())),
+            "viewport {} centre is where its crop's middle lands",
+            viewport.id
+        );
         if let Some(center) = viewport.center {
             assert!(
                 center.iter().all(|coordinate| coordinate.is_finite()),
