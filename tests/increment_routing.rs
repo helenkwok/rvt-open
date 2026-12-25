@@ -67,7 +67,7 @@ fn a_table_that_points_backwards_or_past_its_end_is_refused() {
 
 /// Minimal Formats/Latest definitions for the two tables and their rows.
 /// Read the binary fields through the same decoder as a saved project.
-fn increment_schema() -> rvt::research::schema_registry::Registry {
+pub(crate) fn increment_schema() -> rvt::research::schema_registry::Registry {
     let mut bytes = Vec::new();
     let mut class = |name: &str, fields: &[(&str, u32, Option<u16>)]| {
         bytes.extend([0; 2]);

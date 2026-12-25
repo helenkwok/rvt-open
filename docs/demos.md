@@ -79,8 +79,8 @@ What just happened:
   `<redacted>` placeholders while preserving path shape.
 
 For JSON: `./target/release/rvt-info -f json --redact my.rfa` (the schema
-is `rvt::reader::Summary` in `src/reader.rs`, plus `document` and
-`family_types`). For the full
+is `rvt::reader::Summary` in `src/reader.rs`, plus `document`,
+`family_types` and `family_type_records`). For the full
 forensic report (identity + upgrade history + format anchors + schema +
 tag-linkage histogram + disclosure scan) use `rvt-analyze --redact
 <file>`; committed samples live at
