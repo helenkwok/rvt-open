@@ -52,6 +52,13 @@ element's saved parameters, named where the file defines them, and
 sets. IFC4 base quantities are written by default; `--no-base-quantities`
 leaves them out.
 
+`rvt-elements --all` lists every element saved in a project file of Revit 2015
+to 2027, whether or not it becomes something in an export: its ElementId,
+`UniqueId`, class, level, phases, owner and design option. The same is in the
+library as `elements::saved_elements_lossy` and `saved_elements_strict`, and in
+Python as `saved_elements()`. An element in a partition over the stream limit the
+file was opened with is counted in a warning.
+
 A file of a release read experimentally says so: in the export diagnostics'
 `input.release_support`, as a warning, in `rvt-inspect`'s
 `experimental_release`, and in the viewer's file status.

@@ -7,6 +7,7 @@ in `test_rvt.py`.
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 
 import pytest
@@ -65,6 +66,28 @@ def test_element_counts_match_decoded_list(tier1_arch):
     for element in elements:
         by_class[element["class_name"]] = by_class.get(element["class_name"], 0) + 1
     assert counts["by_class"] == by_class
+
+
+def test_saved_elements_says_when_none_can_be_read(tier1_arch):
+    # The synthetic fixture has no element records of its own.
+    with pytest.raises(ValueError, match="can't be listed"):
+        tier1_arch.saved_elements()
+
+
+def test_saved_elements_of_a_sample():
+    """Each element once, by its UniqueId; over a stream limit it says so."""
+    root = os.environ.get("RVT_AUTODESK_SAMPLES_DIR")
+    model = pathlib.Path(root or "") / "2019" / "rac_basic_sample_project.rvt"
+    if not root or not model.exists():
+        pytest.skip("the 2019 rac_basic sample is absent")
+    elements = rvt_open.RevitFile(str(model)).saved_elements()
+    assert elements and len({e["id"] for e in elements}) == len(elements)
+    for element in elements:
+        assert element["unique_id"].endswith(f"-{element['id']:08x}")
+        assert element["class_name"]
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads((SCHEMAS / "all-elements.schema.json").read_text())
+    jsonschema.validate(elements, schema)
 
 
 def test_export_diagnostics_and_write_ifc_modes(tier1_arch):

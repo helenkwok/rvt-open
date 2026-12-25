@@ -232,7 +232,7 @@ contract  field_type_coverage
 contract  hermite_surface_faces
 contract  ifc_synthetic_project
 contract  ifc_synthetic_structural
-contract  json_schema_contracts
+contract  json_schema_contracts            corpus=none,samples,autodesk-samples,project needs:samples=cli_json_outputs_validate_against_stable_schemas needs:autodesk-samples=elements_all_lists_the_table needs:project=elements_all_lists_what_revit
 contract  late_framing_members
 contract  material_textures
 contract  measure_scorer_names
