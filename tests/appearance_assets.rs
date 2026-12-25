@@ -1256,7 +1256,7 @@ fn texture_lengths_agree_across_releases() {
         eprintln!("skipping: RVT_AUTODESK_SAMPLES_DIR is not set");
         return;
     };
-    let mut compared = 0;
+    let (mut read, mut compared) = (0, 0);
     let mut numbers = BTreeMap::new();
     // by unit number, the lengths equal in the saves either side of 2021
     let mut kept = BTreeMap::new();
@@ -1268,6 +1268,7 @@ fn texture_lengths_agree_across_releases() {
             if !path.exists() {
                 continue;
             }
+            read += 1;
             let mut rf = RevitFile::open(&path).expect("opens");
             let a = rvt::appearance::read(&mut rf).expect("reads");
             let (mut lengths, mut unresolved) = (0, BTreeSet::new());
@@ -1342,10 +1343,19 @@ fn texture_lengths_agree_across_releases() {
             before = Some((year, sizes));
         }
     }
-    let both = [2020, 2021].iter().all(|year| {
-        dir.join(format!("{year}/rac_basic_sample_project.rvt"))
-            .exists()
-    });
+    if read == 0 {
+        eprintln!("skipping: no sample project under {}", dir.display());
+        return;
+    }
+    // the counts are asked for only where every project has both saves
+    let both = ["rac_basic", "rst_basic", "rac_advanced"]
+        .iter()
+        .all(|project| {
+            [2020, 2021].iter().all(|year| {
+                dir.join(format!("{year}/{project}_sample_project.rvt"))
+                    .exists()
+            })
+        });
     assert!(!both || compared > 0, "no size compared across 2021");
     let seen: Vec<i64> = kept.keys().copied().collect();
     assert!(

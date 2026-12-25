@@ -224,7 +224,7 @@ cli       rvt_info_cli
 cli       rvt_inspect_cli
 cli       rvt_schedule_cli
 
-real      appearance_assets
+real      appearance_assets corpus=none,autodesk-samples needs:autodesk-samples=texture_lengths_agree_across_releases
 contract  binary_inventory
 contract  builtin_catalog_sources
 contract  cut_mesh_quantities

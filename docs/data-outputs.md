@@ -173,8 +173,8 @@ than the instanced glb.
 
 ## Render appearances and their textures
 
-`rvt-ifc --appearance <file>` writes every material's render appearance
-asset as JSON, as stored. In Rust, `rvt::appearance::read` gives the same
+`rvt-ifc model.rvt --appearance appearance.json` writes every material's
+render appearance asset to `appearance.json`, as stored. In Rust, `rvt::appearance::read` gives the same
 record, and `Asset::textures` reads the images in one of its assets: the
 property each is connected to, the image names or paths, the size and offset
 in feet, the turn in degrees and whether it repeats. Lengths are converted
