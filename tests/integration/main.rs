@@ -429,6 +429,8 @@ mod usd_writer;
 mod value_sources_offsets;
 #[path = "../view_camera_hardening.rs"]
 mod view_camera_hardening;
+#[path = "../viewport_turns.rs"]
+mod viewport_turns;
 #[path = "../views.rs"]
 mod views;
 #[path = "../walker_to_ifc_integration.rs"]

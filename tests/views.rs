@@ -6,9 +6,8 @@
 //! viewports on 18 sheets: three on one sheet, two on another. The same
 //! viewports, with the same sheets, views and offsets, are the ones
 //! `plan_views::read` (what `rvt-sheet` draws) reads. Skips when the model is
-//! absent. What is checked is the catalog's own consistency and those counts;
-//! the box-centre rule was measured on one viewport against
-//! `Viewport.GetBoxCenter()` and is not re-measured here.
+//! absent. What is checked is the catalog's own consistency and those counts,
+//! not a comparison with Revit.
 
 use rvt::RevitFile;
 use rvt::research::views::{ViewCatalog, ViewKind};
@@ -84,6 +83,12 @@ fn office_views_sheets_and_viewports_are_read() {
                 viewport.id
             );
         }
+    }
+    // A sheet lists exactly the viewports placed on it, not its own internal one.
+    for sheet in &catalog.sheets {
+        let mut ids: Vec<u64> = catalog.viewports_on(sheet.id).map(|v| v.id).collect();
+        ids.sort_unstable();
+        assert_eq!(sheet.viewport_ids, ids, "sheet {}", sheet.id);
     }
     // Every sheet has a number. Not every one has a name: the office's sheet
     // O-00 (1336117) reads with no name on all six of its files, and whether
