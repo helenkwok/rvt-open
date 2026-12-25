@@ -3,5 +3,5 @@
   Revit 2015 to 2027, also those that become nothing in an export: curtain grid lines, top
   rails, groups, views and types, each with its level, phases, owner and design option where it
   has them. An element that can't be read is counted in a warning.
-- **`rvt-elements --large-model`.** It raises the stream and inflate limits a file is opened
-  with, as `rvt-ifc --large-model` does.
+- **`rvt-elements --large-model`.** It opens a file with the same limits as
+  `rvt-ifc --large-model`.

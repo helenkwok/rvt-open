@@ -347,8 +347,8 @@ class RevitFile:
         2027.
 
         A ``UserWarning`` says how many of the file's elements aren't in the
-        list, where a partition is over the limits the file was opened with
-        (``max_stream_bytes``, ``max_inflate_bytes``). Raises ``ValueError``
+        list, where a partition is over the stream limit the file was opened with
+        (``max_stream_bytes``). Raises ``ValueError``
         where none can be read.
         """
 

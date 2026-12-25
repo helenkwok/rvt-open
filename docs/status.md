@@ -56,8 +56,8 @@ leaves them out.
 to 2027, whether or not it becomes something in an export: its ElementId,
 `UniqueId`, class, level, phases, owner and design option. The same is in the
 library as `elements::saved_elements_lossy` and `saved_elements_strict`, and in
-Python as `saved_elements()`. An element in a partition over the limits the file
-was opened with is counted in a warning; `--large-model` raises the limits.
+Python as `saved_elements()`. An element in a partition over the stream limit the
+file was opened with is counted in a warning.
 
 A file of a release read experimentally says so: in the export diagnostics'
 `input.release_support`, as a warning, in `rvt-inspect`'s

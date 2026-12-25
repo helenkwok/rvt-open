@@ -37,8 +37,8 @@ struct Cli {
     #[arg(long, conflicts_with_all = ["no_typed", "min_confidence", "progress"])]
     all: bool,
 
-    /// Raise the stream and inflate limits for large models, as `rvt-ifc --large-model`
-    /// does: streams up to 2 GiB, 8 GiB inflated.
+    /// Open the file with the large-model limits of `rvt-ifc --large-model`: no stream
+    /// limit, and each inflated gzip member at most 8 GiB.
     #[arg(long)]
     large_model: bool,
 
@@ -83,9 +83,6 @@ fn list_all(rf: &mut RevitFile, cli: &Cli) -> anyhow::Result<()> {
     for warning in &read.diagnostics.warnings {
         anyhow::ensure!(!elements.is_empty(), "{}", warning.message);
         eprintln!("warning: {}", warning.message);
-    }
-    if !read.diagnostics.failed_streams.is_empty() && !cli.large_model {
-        eprintln!("  Re-run with --large-model to read them.");
     }
     let json = if cli.counts {
         let mut by_class = BTreeMap::new();
