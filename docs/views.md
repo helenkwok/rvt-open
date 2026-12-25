@@ -4,9 +4,9 @@
 records, and `rvt-views` prints the catalog as JSON. `rvt-sheet` and the
 browser viewer already draw plan views, sections and sheets with their
 viewports from `plan_views::read`; this catalog adds every other kind of
-view, each 3D view's camera and a placed viewport's box centre, as data. It
+view, each 3D view's camera and each placed viewport's position, as data. It
 is a research module, behind the `unstable-research` feature, so it can still
-change between releases: the box-centre rule rests on one viewport (below).
+change between releases.
 
 ## What is read
 
@@ -27,16 +27,21 @@ elevations as well as 3D views, also carries that frame as stored
 looking directions. The crop box is in its coordinates. The crop box keeps
 each of its six sides' own `m_boundActive` flag (`CropBox::active`): a side
 that is not active does not bound the view, and a section whose far clip is
-off has `z_max` inactive.
+off has `z_max` inactive. Where the annotation crop is on and its four margins
+are read, the view carries them (`Viewer::annotation_crop`), in feet on the
+sheet.
 
 A sheet is a `DBViewDrafting` record with an `m_sheetNumber`: its number, name,
 date, drawn-by, checked-by, designed-by, approved-by and issue-date fields,
-whether it is scheduled, the viewport ids its record lists, the revisions
+whether it is scheduled, the ids of the viewports placed on it, the revisions
 set on it (`m_explicitlyPresentRevisionIds`), and its project and shared
 parameters that hold text or an integer (a Yes/No is an integer): the
 `m_paramSet` entries of its graph's `ParamValueSetAString` and
 `ParamValueSetInt` whose parameter id is an element's (positive). Built-in
-parameters and values with units are not read.
+parameters and values with units are not read. The viewport ids come from the
+viewports that name the sheet as their owner: the sheet record's own
+`m_sheetViewportElemId` / `m_sheetViewportElemIds` holds the sheet's internal
+viewport.
 
 A viewport is a `Viewport` record. Every view carries one internally; a
 viewport placed on a sheet also carries `m_ownerDBViewId` (the sheet's view)
@@ -44,19 +49,29 @@ and `m_dbViewId` (the view it shows). The catalog reports its detail number,
 offset, scale, orientation, label origin and length, the view's crop box, the
 title settings of its `ViewportAttributes` type (whether the title shows,
 whether its extension line does, and the view title family `m_familyTagId`,
-none where the type has none), and its box centre where one is measured:
+none where the type has none), and where the middle of the crop region lands.
+
+`Viewport::on_sheet` gives where any point of the view lands on the sheet, in
+the crop box's coordinates:
 
 ```text
-centre = m_offset + m_scale * ((crop.x_min + crop.x_max) / 2,
-                               (crop.y_min + crop.y_max) / 2)
+sheet = m_offset + turn(m_scale * point)
+
+m_viewportOrientation   turn(x, y)
+0  upright              ( x,  y)
+1  clockwise            ( y, -x)
+2  counterclockwise     (-y,  x)
 ```
 
-`m_offset` is where the view's origin lands on the sheet. One viewport of a
-contributor's Revit 2024 model was compared with the Revit API's
-`Viewport.GetBoxCenter()` and agreed to the five decimals it printed.
-A viewport turned on its sheet (orientation other than 0), a view whose crop
-region is off and a viewport whose crop box is not read have no centre here:
-the turn and the uncropped extent are not measured.
+`m_offset` is where the view's origin lands on the sheet. `center` is
+`on_sheet` of the crop region's middle. It's `null` where the crop region is off
+or not read.
+
+**`center` isn't always `Viewport.GetBoxCenter()`.** `center` is the middle of
+the crop region. The API's box also takes in annotation drawn past the crop
+region (see `annotation_crop`), and how far a view's annotation reaches is not
+read. The two agree where annotation reaches as far past one side as past the
+opposite one, or not at all.
 
 ## Usage
 
@@ -83,9 +98,9 @@ rvt-views large-project.rvt --large-model > views.json
 
 ## Evidence boundary
 
-- The box-centre rule is measured on **one** viewport of one Revit 2024
-  project, against the Revit API. It is not re-measured on other models,
-  because no Revit API dump of them is here.
+- Where a view lands was compared with the Revit API's `Viewport.GetBoxCenter()`,
+  turned viewports included. Where annotation reaches past the crop region the
+  two differ, as above. That comparison is not part of the test suite.
 - Against `plan_views::read`, which `rvt-sheet` and the viewer draw sheets
   from, on 53 public models (Autodesk's samples of Revit 2015 to 2027,
   Snowdon Towers and the BIM4LCA files): every placed viewport both read has
@@ -98,9 +113,8 @@ rvt-views large-project.rvt --large-model > views.json
 - What the catalog adds: every kind of view (plans, sections, 3D views,
   drafting views, legends, schedules, sheets), each 3D view's camera (on
   Revit 2015 to 2027; for example 77 of the DACH sample's 82 3D views and 37
-  of Snowdon Towers Architectural's 44) and the box centre of a placed,
-  unturned, cropped viewport (104 on the DACH sample, 103 on Snowdon Towers
-  Architectural).
+  of Snowdon Towers Architectural's 44) and the sheet position of a placed,
+  cropped viewport's crop region.
 - The fields a sheet printer reads are checked on the BIM4LCA office by
   `tests/views.rs`: all 21 placed views carry their viewer's frame, every
   placed viewport's type names its view title family, the 51 sheets carry
@@ -112,7 +126,7 @@ rvt-views large-project.rvt --large-model > views.json
   partition records, so `read` returns their stream error rather than an empty
   catalog. A test uses the office model under `RVT_NORDIC_LCA_DIR` instead.
 - Not read: view graphics and visibility overrides, per-view filters,
-  the view title's printed position, a turned viewport's placement, the
+  the view title's printed position, how far a view's annotation reaches, the
   uncropped view's extent, sheet size, and anything that needs Revit to
   print. The browser viewer, Python bindings and MCP server do not expose the
   catalog yet.
