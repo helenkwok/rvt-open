@@ -158,6 +158,20 @@ fn the_class_and_the_type_parameters_combine() {
         values(Some("IfcFurniture"), Some("SOFA"))
     );
     assert_eq!(set(&[("Comments", "CHAIR", Instance)]), values(None, None));
+    // A blank value is none, and a class that is not ASCII is kept as it is.
+    assert_eq!(
+        set(&[
+            ("IfcExportAs", "  ", Instance),
+            ("IfcExportType", " ", Instance),
+            ("IfcExportAs", "IfcFurniture", Type),
+            ("IfcExportType", "BED", Type),
+        ]),
+        values(Some("IfcFurniture"), Some("BED"))
+    );
+    assert_eq!(
+        set(&[("IfcExportAs", "Ifc\u{c9}abc", Instance)]),
+        values(Some("Ifc\u{c9}abc"), None)
+    );
 }
 
 /// The entity and predefined type written for an element of `class` that a file of `release`

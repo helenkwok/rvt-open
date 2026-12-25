@@ -288,7 +288,13 @@ impl ExportParameters {
         // an instance's own value can name the type entity too
         // (168 Nordic family instances say `IfcSpaceType`, 4 rooms likewise).
         let entity = match value.len().checked_sub(4) {
-            Some(cut) if value[cut..].eq_ignore_ascii_case("type") => &value[..cut],
+            Some(cut)
+                if value
+                    .get(cut..)
+                    .is_some_and(|end| end.eq_ignore_ascii_case("type")) =>
+            {
+                &value[..cut]
+            }
             _ => value,
         };
         Some(entity.to_string())

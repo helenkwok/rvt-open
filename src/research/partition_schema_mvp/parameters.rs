@@ -392,7 +392,10 @@ pub fn named_export_values(
                 let name = parameter.name.as_deref();
                 name.and_then(NamedExportParameter::of) == Some(wanted)
             })
-            .find_map(|parameter| parameter.value.as_str().filter(|text| !text.is_empty()))
+            .find_map(|parameter| {
+                let text = parameter.value.as_str()?.trim();
+                (!text.is_empty()).then_some(text)
+            })
     };
     let text = |wanted| {
         text_at(wanted, ParameterLevel::Instance).or_else(|| text_at(wanted, ParameterLevel::Type))
