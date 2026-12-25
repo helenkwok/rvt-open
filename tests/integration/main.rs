@@ -207,6 +207,8 @@ mod hermite_surface_faces;
 mod hermite_surface_samples;
 #[path = "../history_hardening.rs"]
 mod history_hardening;
+#[path = "../hosted_is_external.rs"]
+mod hosted_is_external;
 #[path = "../ifc_export_overrides.rs"]
 mod ifc_export_overrides;
 #[path = "../ifc_roundtrip.rs"]
