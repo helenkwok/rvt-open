@@ -118,6 +118,7 @@ real      ifc_roundtrip
 real      ifcx_writer               skip=synthetic_
 real      usd_writer
 real      invert_elevation
+real      hosted_is_external corpus=autodesk-samples
 real      is_external
 real      iter_elements_typed       skip=production_iter_elements_tier1,decode_instance_prefer_typed_fails_closed
 real      large_partition_file
