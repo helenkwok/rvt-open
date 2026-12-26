@@ -55,12 +55,14 @@ pub struct PlanMarking {
     pub style: i64,
     pub points: Vec<[f64; 3]>,
 }
+/// The most graphics nodes one walk visits.
+const MAX_VISITS: usize = 100_000;
 /// The most curves [`plan_markings`] reads of one element.
 const PLAN_CURVES: usize = 4_096;
 /// Walks an element's saved graphics, lines-only branches included, and
 /// samples the tagged, visible `GLine` and `GArc` leaves. The points keep the
-/// frame of `graph`. An element with more than 4,096 curves has none, rather
-/// than some of them.
+/// frame of `graph`. An element with more than 4,096 curves, or too many
+/// graphics nodes to walk, has none rather than some of them.
 pub fn plan_markings<'a>(
     graph: &'a ObjectGraph,
     resolver: &dyn Fn(u64) -> Option<&'a ObjectGraph>,
@@ -69,8 +71,9 @@ pub fn plan_markings<'a>(
     let mut walk = Walker::new(graph, resolver, detail_level);
     walk.plan_lines = Some(Vec::new());
     walk.start();
-    let read = walk.plan_lines.unwrap_or_default();
-    if read.len() > PLAN_CURVES {
+    let read = walk.plan_lines.take().unwrap_or_default();
+    // A walk cut short has only some of the lines.
+    if walk.visits > MAX_VISITS || read.len() > PLAN_CURVES {
         return Vec::new();
     }
     read
@@ -280,7 +283,7 @@ impl Walker<'_, '_> {
     }
     fn visit(&mut self, index: usize, matrix: GraphicsTransform, path: &mut Vec<usize>) {
         self.visits += 1;
-        if self.visits > 100_000 || path.len() >= 128 {
+        if self.visits > MAX_VISITS || path.len() >= 128 {
             self.fail(index, "graphics traversal resource limit");
             return;
         }

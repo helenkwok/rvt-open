@@ -191,21 +191,38 @@ fn style_colours(
 #[doc(hidden)]
 pub fn footprint_curve(points: &[[f64; 3]]) -> Option<PlanFootprintCurve> {
     let xy = |p: &[f64; 3]| (p[0], p[1]);
-    let distance = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+    // As the STEP writer rounds a point: metres, to a micrometre.
+    let written = |p: (f64, f64)| {
+        let micrometres = |v: f64| (v * 0.3048 * 1e6).round() as i128;
+        (micrometres(p.0), micrometres(p.1))
+    };
+    // Whether three points still turn once written: an arc needs them to.
+    let turns = |a, b, c| {
+        let (a, b, c) = (written(a), written(b), written(c));
+        (b.0 - a.0) * (c.1 - a.1) != (b.1 - a.1) * (c.0 - a.0)
+    };
+    let line = |a, b| {
+        (written(a) != written(b)).then(|| PlanFootprintCurve {
+            points: vec![a, b],
+            segments: vec![CurveSegment::Line([0, 1])],
+        })
+    };
     let n = points.len();
     if n < 2 {
         return None;
     }
     let (first, last) = (xy(&points[0]), xy(&points[n - 1]));
     if n == 2 {
-        return (distance(first, last) > 1e-9).then(|| PlanFootprintCurve {
-            points: vec![first, last],
-            segments: vec![CurveSegment::Line([0, 1])],
-        });
+        return line(first, last);
     }
-    if distance(first, last) >= 1e-6 {
+    if (first.0 - last.0).hypot(first.1 - last.1) >= 1e-6 {
+        let middle = xy(&points[(n - 1) / 2]);
+        // An arc too flat to survive the rounding is a line.
+        if !turns(first, middle, last) {
+            return line(first, last);
+        }
         return Some(PlanFootprintCurve {
-            points: vec![first, xy(&points[(n - 1) / 2]), last],
+            points: vec![first, middle, last],
             segments: vec![CurveSegment::Arc([0, 1, 2])],
         });
     }
@@ -213,8 +230,11 @@ pub fn footprint_curve(points: &[[f64; 3]]) -> Option<PlanFootprintCurve> {
         return None;
     }
     let at = |step: usize| xy(&points[step * 4]);
-    Some(PlanFootprintCurve {
-        points: vec![at(0), at(6), at(12), at(18), at(24)],
-        segments: vec![CurveSegment::Arc([0, 1, 2]), CurveSegment::Arc([2, 3, 4])],
+    let points = vec![at(0), at(6), at(12), at(18), at(24)];
+    (turns(points[0], points[1], points[2]) && turns(points[2], points[3], points[4])).then(|| {
+        PlanFootprintCurve {
+            points,
+            segments: vec![CurveSegment::Arc([0, 1, 2]), CurveSegment::Arc([2, 3, 4])],
+        }
     })
 }

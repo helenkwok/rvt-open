@@ -221,3 +221,36 @@ fn lines_are_kept_in_the_element_frame_inside_its_mesh() {
     lines.keep(1, &markings, [0.0; 3], 0.0, &[[0.0; 3], [9.0, 0.0, 0.0]]);
     assert!(!lines.paths.contains_key(&1));
 }
+
+#[test]
+fn the_footprint_survives_the_graph_rvt_ifc_writes_from() {
+    let markings = read(&graph(&[line(), arc(std::f64::consts::PI)]));
+    let model = model(BTreeMap::from([(0, vec![footprint(&markings)])]));
+    for meshes in [false, true] {
+        let ifcx = rvt::convert::graph(&model, &ConvertOptions::default(), meshes);
+        assert_eq!(ifcx.to_model().plan_footprints, model.plan_footprints);
+        let step = rvt::convert::ifc4_step(&ifcx, Some(0));
+        assert!(step.contains("'FootPrint','GeometricSet'"));
+        assert_eq!(step.matches("=IFCINDEXEDPOLYCURVE(").count(), 2);
+    }
+}
+
+#[test]
+fn an_arc_too_flat_to_write_is_a_line() {
+    // Radius 1,000 ft over 1e-4 rad: the three points round onto one line.
+    let points: Vec<[f64; 3]> = (0..97)
+        .map(|s| {
+            let a = -0.00005 + 0.0001 * f64::from(s) / 96.0;
+            [1000.0 * a.cos(), 1000.0 * a.sin(), 0.0]
+        })
+        .collect();
+    let curve = serde_json::to_value(footprint_curve(&points).expect("a curve")).unwrap();
+    assert_eq!(curve["segments"], json!([{"Line": [0, 1]}]));
+}
+
+#[test]
+fn a_walk_cut_short_reads_no_lines() {
+    let mut leaves = vec![line(); 100];
+    leaves.extend(vec![("GPoint", json!({})); 100_000]);
+    assert!(read(&graph(&leaves)).is_empty());
+}

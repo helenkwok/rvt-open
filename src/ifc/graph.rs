@@ -673,6 +673,7 @@ impl IfcxGraph {
                     "layerSetUsage",
                     "mapTarget",
                     "containerRamp",
+                    "planFootprint",
                 ],
             );
             let kind = obj
@@ -709,6 +710,9 @@ impl IfcxGraph {
             }
             if let Some(v) = self.ifc4(p, "layerSetUsage") {
                 model.material_layer_usages.insert(i, de(v.clone()));
+            }
+            if let Some(v) = self.ifc4(p, "planFootprint") {
+                model.plan_footprints.insert(i, de(v.clone()));
             }
             if self.ifc4(p, "containerRamp").and_then(Value::as_bool) == Some(true) {
                 model.container_ramps.insert(i);
@@ -1766,6 +1770,9 @@ impl Builder {
             }
             if let Some(u) = model.material_layer_usages.get(&i) {
                 self.attr4(&p, "layerSetUsage", json!(u));
+            }
+            if let Some(footprints) = model.plan_footprints.get(&i) {
+                self.attr4(&p, "planFootprint", json!(footprints));
             }
             if model.container_ramps.contains(&i) {
                 self.attr4(&p, "containerRamp", json!(true));
