@@ -4,6 +4,8 @@ use crate::native_parameters::ObjectGraph;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+
+mod planar_corner;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FaceMesh {
     pub face_index: usize,
@@ -946,6 +948,72 @@ pub(crate) fn face_loops_uv(g: &ObjectGraph, fi: usize) -> Result<Vec<Vec<[f64; 
     }
     Ok(loops)
 }
+/// Check the recorded loop header before walking or repairing its edges.
+fn validate_face_loop(
+    g: &ObjectGraph,
+    index: &PointerIndex<'_>,
+    face: usize,
+    li: usize,
+) -> Result<()> {
+    let l = &g.objects[li];
+    ensure!(
+        ["EdgeLoop", "EdgeLoopWithChainEnvelopes"].contains(&l.class_name.as_str()),
+        "unsupported loop {}",
+        l.class_name
+    );
+    ensure!(l.fields["m_open"] == false, "open face loop");
+    ensure!(
+        index.resolve(li, &l.fields["m_pFace"])? == Some(face),
+        "loop owner mismatch"
+    );
+    Ok(())
+}
+/// The loops of `face`, first to last.
+fn face_loops(g: &ObjectGraph, index: &PointerIndex<'_>, face: usize) -> Result<Vec<usize>> {
+    let (mut next, mut seen, mut loops) = (
+        index.resolve(face, &g.objects[face].fields["m_pFirstLoop"])?,
+        BTreeSet::new(),
+        Vec::new(),
+    );
+    while let Some(li) = next {
+        ensure!(seen.insert(li), "loop-list cycle");
+        loops.push(li);
+        next = index.resolve(li, &g.objects[li].fields["m_nextLoop"])?;
+    }
+    Ok(loops)
+}
+/// The loop `li` of `face` as its edges and each edge's side of it, in the loop's order.
+fn loop_edges(
+    g: &ObjectGraph,
+    index: &PointerIndex<'_>,
+    face: usize,
+    li: usize,
+) -> Result<Vec<(usize, usize)>> {
+    let mut cur = index
+        .resolve(li, &g.objects[li].fields["m_next"])?
+        .context("empty loop")?;
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    while cur != li {
+        ensure!(seen.insert(cur), "edge chain cycle before loop sentinel");
+        let e = &g.objects[cur];
+        ensure!(e.class_name == "Edge", "nonedge loop member");
+        let faces = e.fields["m_pFace"].as_array().context("edge face pair")?;
+        let mut side = None;
+        for (i, p) in faces.iter().enumerate() {
+            if index.resolve(cur, p)? == Some(face) {
+                ensure!(side.is_none(), "ambiguous edge face side");
+                side = Some(i);
+            }
+        }
+        let side = side.context("edge not on the face")?;
+        out.push((cur, side));
+        cur = index
+            .resolve(cur, &e.fields["m_next"][side])?
+            .context("null next edge")?;
+    }
+    Ok(out)
+}
 /// The trim ring of the cylinder face `face`, its loop `li`.
 fn ring(
     g: &ObjectGraph,
@@ -967,17 +1035,8 @@ fn ring_impl(
     refine: bool,
     mut edge_points: Option<EdgePoints<'_>>,
 ) -> Result<Vec<[f64; 2]>> {
+    validate_face_loop(g, index, face, li)?;
     let l = &g.objects[li];
-    ensure!(
-        ["EdgeLoop", "EdgeLoopWithChainEnvelopes"].contains(&l.class_name.as_str()),
-        "unsupported loop {}",
-        l.class_name
-    );
-    ensure!(l.fields["m_open"] == false, "open face loop");
-    ensure!(
-        index.resolve(li, &l.fields["m_pFace"])? == Some(face),
-        "loop owner mismatch"
-    );
     let mut cur = index
         .resolve(li, &l.fields["m_next"])?
         .context("empty loop")?;
@@ -1264,6 +1323,130 @@ fn tessellation_axis(
     ensure!(values.len() >= 2, "degenerate tessellation axis");
     Ok(values)
 }
+type PlaneMesh = (Vec<[f64; 3]>, Vec<[u32; 3]>);
+/// The vertices on the plane (`origin + u x + v y`) and the triangles of a planar face's
+/// rings `loops`, in the plane's own coordinates: every ring at an even nesting depth is
+/// an outer ring and the rings one level in are its holes. The triangles must add up to
+/// the area the rings enclose.
+fn plane_mesh(
+    loops: &[Vec<[f64; 2]>],
+    orient: bool,
+    origin: [f64; 3],
+    x: [f64; 3],
+    y: [f64; 3],
+) -> Result<PlaneMesh> {
+    // A face can contain multiple disconnected outer rings, with nested holes.
+    let depths: Vec<_> = loops
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            loops
+                .iter()
+                .enumerate()
+                .filter(|(j, s)| *j != i && inside(r[0], s))
+                .count()
+        })
+        .collect();
+    let mut pairs_left = PLANAR_STATION_PAIR_BUDGET;
+    let mut rings = Vec::new();
+    for (i, outer) in loops
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| depths[*i] % 2 == 0)
+    {
+        let mut pts = outer.clone();
+        let mut holes = Vec::new();
+        let mut boundary_edges = BTreeSet::new();
+        let mut add_boundary_edges = |start: usize, end: usize| {
+            for k in start..end {
+                let a = k as u32;
+                let b = (if k + 1 == end { start } else { k + 1 }) as u32;
+                boundary_edges.insert((a.min(b), a.max(b)));
+            }
+        };
+        add_boundary_edges(0, pts.len());
+        let mut expected = area(outer).abs();
+        for (j, h) in loops.iter().enumerate() {
+            if depths[j] == depths[i] + 1 && inside(h[0], outer) {
+                holes.push(pts.len() as u32);
+                let start = pts.len();
+                pts.extend_from_slice(h);
+                add_boundary_edges(start, pts.len());
+                expected -= area(h).abs()
+            }
+        }
+        let mut ts = Vec::<u32>::new();
+        earcut::Earcut::new().earcut(pts.iter().copied(), &holes, &mut ts);
+        ensure!(
+            !ts.is_empty() && ts.len().is_multiple_of(3),
+            "triangulation failed"
+        );
+        let mut earcut_triangles = ts
+            .chunks_exact(3)
+            .map(|t| [t[0], t[1], t[2]])
+            .collect::<Vec<_>>();
+        ensure!(
+            earcut_triangles
+                .iter()
+                .flatten()
+                .all(|i| (*i as usize) < pts.len()),
+            "triangle bounds"
+        );
+        // Earcut can retain collinear points only in zero-area triangles. Drop
+        // those first so boundary restoration does not mistake them for usable
+        // incident triangles and subsequently leave a T-junction behind.
+        earcut_triangles.retain(|t| {
+            cross(pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]).abs() > 1e-12
+        });
+        retain_boundary_points(&pts, &boundary_edges, &mut earcut_triangles)?;
+        // A split that cannot be proved safe keeps the triangles above.
+        let conformed =
+            conform_used_planar_stations(&pts, x, y, &earcut_triangles, &mut pairs_left)
+                .ok()
+                .flatten();
+        rings.push((pts, earcut_triangles, conformed, expected));
+    }
+    // A face whose rings ran out of the shared budget keeps every ring's triangles.
+    let budget_left = pairs_left > 0;
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    for (pts, original, conformed, expected) in rings {
+        let mut earcut_triangles = match conformed {
+            Some(conformed) if budget_left => conformed,
+            _ => original,
+        };
+        let mut sum = 0.;
+        let base = vertices.len() as u32;
+        for t in &mut earcut_triangles {
+            ensure!(
+                t.iter().all(|v| (*v as usize) < pts.len()),
+                "triangle bounds"
+            );
+            let a = cross(pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]);
+            sum += a.abs() / 2.;
+            if a.abs() <= 1e-12 {
+                continue;
+            }
+            if (a > 0.) != orient {
+                t.swap(1, 2)
+            }
+            triangles.push([base + t[0], base + t[1], base + t[2]])
+        }
+        ensure!(
+            (sum - expected).abs() <= 1e-7 * expected.max(1.),
+            "triangulated area mismatch: {sum} vs {expected}"
+        );
+        for uv in pts {
+            vertices.push(std::array::from_fn(|k| {
+                origin[k] + uv[0] * x[k] + uv[1] * y[k]
+            }))
+        }
+    }
+    if triangles.is_empty() {
+        bail!("no bounded triangles")
+    }
+    Ok((vertices, triangles))
+}
 /// Returns no mesh for a face with no trimming boundary (an auxiliary surface).
 pub fn face(g: &ObjectGraph, fi: usize) -> Result<Option<FaceMesh>> {
     face_indexed(g, &PointerIndex::new(g), fi)
@@ -1339,116 +1522,7 @@ fn face_indexed(g: &ObjectGraph, index: &PointerIndex<'_>, fi: usize) -> Result<
                 None => break,
             }
         }
-        // A face can contain multiple disconnected outer rings, with nested holes.
-        let depths: Vec<_> = loops
-            .iter()
-            .enumerate()
-            .map(|(i, r)| {
-                loops
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, s)| *j != i && inside(r[0], s))
-                    .count()
-            })
-            .collect();
-        let mut pairs_left = PLANAR_STATION_PAIR_BUDGET;
-        let mut rings = Vec::new();
-        for (i, outer) in loops
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| depths[*i] % 2 == 0)
-        {
-            let mut pts = outer.clone();
-            let mut holes = Vec::new();
-            let mut boundary_edges = BTreeSet::new();
-            let mut add_boundary_edges = |start: usize, end: usize| {
-                for k in start..end {
-                    let a = k as u32;
-                    let b = (if k + 1 == end { start } else { k + 1 }) as u32;
-                    boundary_edges.insert((a.min(b), a.max(b)));
-                }
-            };
-            add_boundary_edges(0, pts.len());
-            let mut expected = area(outer).abs();
-            for (j, h) in loops.iter().enumerate() {
-                if depths[j] == depths[i] + 1 && inside(h[0], outer) {
-                    holes.push(pts.len() as u32);
-                    let start = pts.len();
-                    pts.extend_from_slice(h);
-                    add_boundary_edges(start, pts.len());
-                    expected -= area(h).abs()
-                }
-            }
-            let mut ts = Vec::<u32>::new();
-            earcut::Earcut::new().earcut(pts.iter().copied(), &holes, &mut ts);
-            ensure!(
-                !ts.is_empty() && ts.len().is_multiple_of(3),
-                "triangulation failed"
-            );
-            let mut earcut_triangles = ts
-                .chunks_exact(3)
-                .map(|t| [t[0], t[1], t[2]])
-                .collect::<Vec<_>>();
-            ensure!(
-                earcut_triangles
-                    .iter()
-                    .flatten()
-                    .all(|i| (*i as usize) < pts.len()),
-                "triangle bounds"
-            );
-            // Earcut can retain collinear points only in zero-area triangles. Drop
-            // those first so boundary restoration does not mistake them for usable
-            // incident triangles and subsequently leave a T-junction behind.
-            earcut_triangles.retain(|t| {
-                cross(pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]).abs() > 1e-12
-            });
-            retain_boundary_points(&pts, &boundary_edges, &mut earcut_triangles)?;
-            // A split that cannot be proved safe keeps the triangles above.
-            let conformed =
-                conform_used_planar_stations(&pts, x, y, &earcut_triangles, &mut pairs_left)
-                    .ok()
-                    .flatten();
-            rings.push((pts, earcut_triangles, conformed, expected));
-        }
-        // A face whose rings ran out of the shared budget keeps every ring's triangles.
-        let budget_left = pairs_left > 0;
-        let mut vertices = Vec::new();
-        let mut triangles = Vec::new();
-        for (pts, original, conformed, expected) in rings {
-            let mut earcut_triangles = match conformed {
-                Some(conformed) if budget_left => conformed,
-                _ => original,
-            };
-            let mut sum = 0.;
-            let base = vertices.len() as u32;
-            for t in &mut earcut_triangles {
-                ensure!(
-                    t.iter().all(|v| (*v as usize) < pts.len()),
-                    "triangle bounds"
-                );
-                let a = cross(pts[t[0] as usize], pts[t[1] as usize], pts[t[2] as usize]);
-                sum += a.abs() / 2.;
-                if a.abs() <= 1e-12 {
-                    continue;
-                }
-                if (a > 0.) != orient {
-                    t.swap(1, 2)
-                }
-                triangles.push([base + t[0], base + t[1], base + t[2]])
-            }
-            ensure!(
-                (sum - expected).abs() <= 1e-7 * expected.max(1.),
-                "triangulated area mismatch: {sum} vs {expected}"
-            );
-            for uv in pts {
-                vertices.push(std::array::from_fn(|k| {
-                    origin[k] + uv[0] * x[k] + uv[1] * y[k]
-                }))
-            }
-        }
-        if triangles.is_empty() {
-            bail!("no bounded triangles")
-        }
+        let (vertices, triangles) = plane_mesh(&loops, orient, origin, x, y)?;
         let vertex_count = vertices.len();
         Ok(Some(FaceMesh {
             face_index: fi,
@@ -2668,6 +2742,28 @@ fn graphics_from<'a>(
         let mut decoded = Vec::new();
         let result = (|| -> Result<()> {
             if obj.class_name == "Geometry" {
+                let primitive = |m: FaceMesh| {
+                    let normals = if m.normals.len() == m.vertices.len() {
+                        m.normals
+                    } else {
+                        vec![m.normal; m.vertices.len()]
+                    };
+                    Primitive {
+                        source_owner_id: selected.source_owner_id,
+                        object_index: oi,
+                        face_tag: m.face_tag,
+                        render_style_id: m.render_style_id,
+                        material_id: None,
+                        vertices: m.vertices,
+                        normals,
+                        triangles: m.triangles,
+                        frame: None,
+                        hidden: selected.hidden,
+                        filtered: selected.filtered,
+                    }
+                };
+                let prior_unbounded = out.unbounded_faces;
+                let prior_empty_trim = out.empty_trim_faces;
                 for ptr in obj.fields["m_pFaces"]
                     .as_array()
                     .context("geometry faces")?
@@ -2686,24 +2782,7 @@ fn graphics_from<'a>(
                                     out.has_collapsed_ruled_profile = true;
                                 }
                             }
-                            let normals = if m.normals.len() == m.vertices.len() {
-                                m.normals.clone()
-                            } else {
-                                vec![m.normal; m.vertices.len()]
-                            };
-                            decoded.push(Primitive {
-                                source_owner_id: selected.source_owner_id,
-                                object_index: oi,
-                                face_tag: m.face_tag,
-                                render_style_id: m.render_style_id,
-                                material_id: None,
-                                vertices: m.vertices,
-                                normals,
-                                triangles: m.triangles,
-                                frame: None,
-                                hidden: selected.hidden,
-                                filtered: selected.filtered,
-                            })
+                            decoded.push(primitive(m));
                         }
                         None => {
                             let empty_trim = empty_trims
@@ -2718,6 +2797,17 @@ fn graphics_from<'a>(
                             }
                         }
                     }
+                }
+                // A plane face joins edge ends up to `PLANE_JOINT_FEET` apart, so a
+                // gap at a corner leaves the shell open rather than refused. The
+                // repair takes all of the carrier's faces together, or none.
+                if planar_corner::enabled()
+                    && !planar_corner::is_closed(&decoded)
+                    && let Ok(meshes) = planar_corner::repair(g, index, oi)
+                {
+                    out.unbounded_faces = prior_unbounded;
+                    out.empty_trim_faces = prior_empty_trim;
+                    decoded = meshes.into_iter().map(primitive).collect();
                 }
             } else if obj.class_name == "GPolyMesh" {
                 let ti = index
