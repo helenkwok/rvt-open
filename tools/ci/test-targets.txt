@@ -246,4 +246,5 @@ contract  support_matrix
 contract  texture_split_parts
 contract  witness_registry skip=ifc_lite_gate_is_wired_and_version_pinned,ifcopenshell_gate_script_is_wired
 contract  witness_verdict
+contract  planar_saved_corner
 
