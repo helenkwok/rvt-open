@@ -163,6 +163,13 @@ struct Args {
     /// large files.
     #[arg(long, conflicts_with_all = ["placeholder", "no_saved_meshes"])]
     family_extrusions: bool,
+    /// Write 2D plan elements, as Revit's exporter does with "Export 2D plan
+    /// view elements" on: each element's model lines as an IFC `FootPrint`
+    /// representation beside its body. So far only Site-category elements'
+    /// lines are read, such as the markings of a sports field. Off by
+    /// default, as in Revit.
+    #[arg(long = "export-2d-elements", conflicts_with_all = ["placeholder", "no_saved_meshes"])]
+    export_2d_elements: bool,
     /// Keep every element as its record's bounding box instead of the
     /// mesh Revit saved for it.
     #[arg(long, conflicts_with = "placeholder")]
@@ -988,6 +995,7 @@ fn convert_options_from_args(args: &Args) -> rvt::convert::ConvertOptions {
         element_provenance: args.element_provenance,
         export_decisions: args.export_decisions,
         family_extrusions: args.family_extrusions,
+        export_2d_elements: args.export_2d_elements,
         saved_mesh_limits: args.saved_mesh_graph_values.map_or_else(
             rvt::ifc::saved_meshes::SavedMeshLimits::default,
             |maximum| {

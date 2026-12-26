@@ -117,6 +117,7 @@ pub mod obj;
 pub mod pbr;
 pub mod pdf3d;
 pub mod pdf_container;
+pub mod plan_footprints;
 pub mod plan_maps;
 pub mod proxy_shapes;
 pub mod quantities;
@@ -399,6 +400,12 @@ pub struct IfcModel {
     /// the export writes it as its flight's `Qto_RampFlightBaseQuantities.Width`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub ramp_flight_widths: std::collections::BTreeMap<usize, f64>,
+    /// Each element's model lines, by index into `entities`, one group per
+    /// colour, written as its `FootPrint` representation. Filled only when the
+    /// export asks for 2D elements (`ExportOptions::export_2d_elements`, as
+    /// Revit's `Export2DElements`), and so far only for Site-category elements.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub plan_footprints: std::collections::BTreeMap<usize, Vec<entities::PlanFootprint>>,
 }
 
 /// A layered element's layers across its thickness.
@@ -1603,6 +1610,7 @@ impl Exporter for PlaceholderExporter {
             port_joins_left_out: Default::default(),
             container_ramps: Default::default(),
             ramp_flight_widths: Default::default(),
+            plan_footprints: Default::default(),
         })
     }
 }
@@ -2339,6 +2347,7 @@ fn export_rvt_doc_reporting(
         port_joins_left_out,
         container_ramps,
         ramp_flight_widths,
+        plan_footprints: Default::default(),
         sketched_runs,
         stairs_without_flights,
     })
@@ -8506,6 +8515,7 @@ mod tests {
             port_joins_left_out: BTreeMap::new(),
             container_ramps: Default::default(),
             ramp_flight_widths: Default::default(),
+            plan_footprints: Default::default(),
         };
 
         // 2. STEP export: byte-identical across two runs

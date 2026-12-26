@@ -315,6 +315,7 @@ fn synthetic_structural_ifc_has_expected_entity_counts() {
         port_joins_left_out: Default::default(),
         container_ramps: Default::default(),
         ramp_flight_widths: Default::default(),
+        plan_footprints: Default::default(),
     };
 
     let step = write_step(&model);
