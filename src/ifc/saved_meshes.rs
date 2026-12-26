@@ -632,7 +632,36 @@ pub fn attach_scoped_with_limits_and_control(
     limits: SavedMeshLimits,
     control: &crate::control::WalkerControl,
 ) -> anyhow::Result<SavedMeshReport> {
-    attach_batches(rf, model, scope, limits, control, saved_scene_batch())
+    attach_batches(
+        rf,
+        model,
+        scope,
+        limits,
+        control,
+        saved_scene_batch(),
+        false,
+    )
+}
+
+/// The export's attach: [`attach_scoped_with_limits_and_control`], also
+/// reading Site elements' model lines when `export_2d_elements` is set.
+pub(crate) fn attach_for_export(
+    rf: &mut crate::RevitFile,
+    model: &mut IfcModel,
+    scope: SavedMeshScope,
+    limits: SavedMeshLimits,
+    export_2d_elements: bool,
+    control: &crate::control::WalkerControl,
+) -> anyhow::Result<SavedMeshReport> {
+    attach_batches(
+        rf,
+        model,
+        scope,
+        limits,
+        control,
+        saved_scene_batch(),
+        export_2d_elements,
+    )
 }
 
 /// [`attach_scoped_with_control`] extracting the saved graphics of at most
@@ -652,6 +681,7 @@ pub fn attach_scoped_in_batches(
         SavedMeshLimits::default(),
         control,
         batch_size,
+        false,
     )
 }
 
@@ -662,6 +692,7 @@ fn attach_batches(
     limits: SavedMeshLimits,
     control: &crate::control::WalkerControl,
     batch_size: usize,
+    export_2d_elements: bool,
 ) -> anyhow::Result<SavedMeshReport> {
     let mut report = SavedMeshReport::default();
     // Read the source record's category, never the possibly overridden IFC class.
@@ -920,6 +951,20 @@ fn attach_batches(
     // rotation (the record gives none); its saved mesh is placed in the
     // frame its InstanceInfo turns it to, as Revit's export places it.
     let poses = pre_2023_instance_poses(rf);
+    // `Export2DElements`: the Site elements whose model lines are read, and
+    // what was read of them.
+    let plan_ids: BTreeSet<u64> = by_id
+        .keys()
+        .copied()
+        .filter(|&id| {
+            export_2d_elements
+                && u32::try_from(id)
+                    .ok()
+                    .and_then(|id| categories.get(&id).copied().flatten())
+                    == Some(super::plan_footprints::OST_SITE)
+        })
+        .collect();
+    let mut plan_lines = super::plan_footprints::PlanLines::default();
     // The material pass reads every element whatever the batch selects:
     // run it once, not once per batch.
     let materials = material_resolver(rf)?;
@@ -937,13 +982,8 @@ fn attach_batches(
         };
         // primitives stay in their symbol's frame, so an instance
         // can share its symbol's mesh exactly (see `instancing`).
-        let scene = crate::native_saved_scene::extract_framed_with_materials(
-            rf,
-            &options,
-            3,
-            control,
-            true,
-            Some(&*materials),
+        let scene = crate::native_saved_scene::extract_framed_with_plan_markings(
+            rf, &options, 3, control, &materials, &plan_ids,
         )?;
         crate::control::stage("saved graphics: attach");
         // A railing's continuous rails, set aside to join its body.
@@ -1170,6 +1210,22 @@ fn attach_batches(
                 // railing keeps its own body (the box check counts it).
                 .filter(|r| !is_partial(r))
                 .collect();
+            // A Site element's model lines, and the mesh they must lie in,
+            // taken before the mesh is moved into its body.
+            let markings: super::plan_footprints::PlanPaths =
+                std::mem::take(&mut element.plan_markings)
+                    .into_iter()
+                    .map(|m| (m.style, m.points))
+                    .collect();
+            let plan_mesh: Vec<[f64; 3]> = if markings.is_empty() {
+                Vec::new()
+            } else {
+                in_world(&element.meshes)
+                    .primitives
+                    .iter()
+                    .flat_map(|p| p.vertices.iter().copied())
+                    .collect()
+            };
             drop_repeated_primitives(&mut element, &mut own_rails);
             let partial = partial_refusal(&element.meshes);
             if element.meshes.primitives.is_empty() {
@@ -1468,6 +1524,21 @@ fn attach_batches(
                 true
             };
             if replaced {
+                if !markings.is_empty()
+                    && let IfcEntity::BuildingElement {
+                        location_feet: Some(origin),
+                        rotation_radians,
+                        ..
+                    } = &model.entities[*index]
+                {
+                    plan_lines.keep(
+                        *index,
+                        &markings,
+                        *origin,
+                        rotation_radians.unwrap_or(0.0),
+                        &plan_mesh,
+                    );
+                }
                 let MeshQuantities {
                     member,
                     beam,
@@ -1504,6 +1575,9 @@ fn attach_batches(
     plate_widths.sort_by_key(|(index, _)| *index);
     covering_areas.sort_by_key(|(index, _)| *index);
     refusals.sort_by_key(|(index, _)| *index);
+    if export_2d_elements {
+        super::plan_footprints::attach(rf, model, plan_lines);
+    }
     drop_column_box_quantities(model, &column_volumes);
     shorten_column_box_lengths(model, &column_heights);
     let moved = add_mesh_volumes(model, &volumes, &members);

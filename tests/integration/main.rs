@@ -283,6 +283,8 @@ mod partition_scanner;
 mod pdf3d_export;
 #[path = "../phase_filter.rs"]
 mod phase_filter;
+#[path = "../plan_footprints.rs"]
+mod plan_footprints;
 #[path = "../plan_maps_and_spaces.rs"]
 mod plan_maps_and_spaces;
 #[path = "../port_nesting.rs"]

@@ -238,6 +238,7 @@ contract  material_textures
 contract  measure_scorer_names
 real      memory_staging
 contract  near_circle_sketch
+contract  plan_footprints                  corpus=none
 contract  project_count_fixtures
 contract  redact_contract
 contract  revit_2008_family_forms
