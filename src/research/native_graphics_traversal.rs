@@ -55,6 +55,8 @@ pub struct PlanMarking {
     pub style: i64,
     pub points: Vec<[f64; 3]>,
 }
+/// The diagnostic of a walk that left a branch out at a limit.
+const RESOURCE_LIMIT: &str = "graphics traversal resource limit";
 /// The most graphics nodes one walk visits.
 const MAX_VISITS: usize = 100_000;
 /// The most curves [`plan_markings`] reads of one element.
@@ -62,7 +64,7 @@ const PLAN_CURVES: usize = 4_096;
 /// Walks an element's saved graphics, lines-only branches included, and
 /// samples the tagged, visible `GLine` and `GArc` leaves. The points keep the
 /// frame of `graph`. An element with more than 4,096 curves, or too many
-/// graphics nodes to walk, has none rather than some of them.
+/// or too deeply nested graphics nodes to walk, has none rather than some of them.
 pub fn plan_markings<'a>(
     graph: &'a ObjectGraph,
     resolver: &dyn Fn(u64) -> Option<&'a ObjectGraph>,
@@ -73,7 +75,12 @@ pub fn plan_markings<'a>(
     walk.start();
     let read = walk.plan_lines.take().unwrap_or_default();
     // A walk cut short has only some of the lines.
-    if walk.visits > MAX_VISITS || read.len() > PLAN_CURVES {
+    let cut_short = walk
+        .result
+        .diagnostics
+        .iter()
+        .any(|d| d.message == RESOURCE_LIMIT);
+    if cut_short || read.len() > PLAN_CURVES {
         return Vec::new();
     }
     read
@@ -284,7 +291,7 @@ impl Walker<'_, '_> {
     fn visit(&mut self, index: usize, matrix: GraphicsTransform, path: &mut Vec<usize>) {
         self.visits += 1;
         if self.visits > MAX_VISITS || path.len() >= 128 {
-            self.fail(index, "graphics traversal resource limit");
+            self.fail(index, RESOURCE_LIMIT);
             return;
         }
         if self.ancestry.contains(&(self.source_owner_id, index)) {

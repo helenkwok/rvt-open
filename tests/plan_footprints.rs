@@ -254,3 +254,34 @@ fn a_walk_cut_short_reads_no_lines() {
     leaves.extend(vec![("GPoint", json!({})); 100_000]);
     assert!(read(&graph(&leaves)).is_empty());
 }
+
+#[test]
+fn a_walk_cut_at_its_depth_reads_no_lines() {
+    // A line beside 130 nested groups, past the walk's depth of 128.
+    let ptr = |offset: usize| json!({"class_tag": null, "offset": offset, "pointer_token": 1});
+    let group = |children: Vec<Value>| {
+        (
+            "GGroup",
+            json!({"m_GInfo": {"m_flags": 0}, "m_subNodes": children}),
+        )
+    };
+    let mut objects = vec![("GElement", group(vec![ptr(10), ptr(20)]).1), line()];
+    let mut edges = vec![(0, 10, 1), (0, 20, 2)];
+    for i in 2..132 {
+        objects.push(group(vec![ptr(10)]));
+        edges.push((i, 10, i + 1));
+    }
+    objects.push(group(Vec::new()));
+    let graph: ObjectGraph = serde_json::from_value(json!({
+        "consumed_bytes": 0,
+        "objects": objects.iter().map(|(c, f)| json!({
+            "class_tag": 0, "class_name": c, "token": 0, "start": 0, "fields_end": 0, "fields": f,
+        })).collect::<Vec<_>>(),
+        "edges": edges.iter().map(|(s, o, t)| json!({
+            "source_object_index": s, "pointer_offset": o, "pointer_token": 1,
+            "target_object_index": t, "target_class_tag": 0,
+        })).collect::<Vec<_>>(),
+    }))
+    .expect("a graph");
+    assert!(read(&graph).is_empty());
+}
