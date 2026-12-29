@@ -67,6 +67,7 @@
 //! - [`native_es_catalog`]: File-local Extensible Storage catalog from the owned Global/Latest graph
 //! - [`native_extensible_storage`]: File-local Extensible Storage definitions
 //! - [`native_family_forms`]: Whether a loaded family draws visible geometry with no material, from its embedded document
+//! - [`native_family_types`]: A family file's own types and their parameter values, from its `FamilyTypeTable`
 //! - [`native_form_geometry`]: A family file's own document, read record by record without the project index
 //! - [`native_graphics_traversal`]: Bounded traversal of saved graphics under the default 3D context
 //! - [`native_index`]: Native project identities and creation-episode UniqueIds
@@ -125,6 +126,7 @@ pub mod native_empty_faces;
 pub mod native_es_catalog;
 pub mod native_extensible_storage;
 pub mod native_family_forms;
+pub mod native_family_types;
 pub mod native_form_geometry;
 pub mod native_graphics_traversal;
 pub mod native_index;

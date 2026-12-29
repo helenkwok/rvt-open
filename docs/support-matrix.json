@@ -771,6 +771,15 @@
       "user_impact": "Scripts and the CLI can read the family, shared and project parameters a Revit 2015 to 2027 model saves on each element and its type, by name, with units."
     },
     {
+      "id": "family-types-from-records",
+      "area": "parameters",
+      "name": "A family file's own types and their parameter values, read from its records",
+      "status": "partial",
+      "evidence": "elements::parameters::family_types_lossy over research::native_family_types::read; rvt-info --json family_type_records (docs/schemas/summary.schema.json); tests/family_types.rs (RVT_SAMPLES_DIR, Autodesk's sample family of every release 2016 to 2027; RVT_FAMILY_BLEND_DIR, two Revit 2020 families); tools/re/family_types_vs_partatom.py",
+      "notes": "Revit 2015 to 2027 family files (.rfa). The family's own Family record (the one no FamilySurrogate names, with an empty m_name) holds a FamilyTypeTable whose m_pairs give each type's name and FamilyParams slots; a family with no named type holds one blank entry, or none, its values then in the family's own m_familyParams: its one type, which PartAtom names after the family. A slot is read from the field its definition's storage type names. Measured against each family's PartAtom type table on 14 public family files (Autodesk's sample family of every release 2016 to 2027 and two Revit 2020 families): every type PartAtom lists is read, under its names, and all 201 values the tests compare (lengths, materials and texts) are equal at PartAtom's precision; the second 2020 family prints its lengths in feet and inches, so only its types are compared. Not read: built-in parameters, which have no definition in the file, but for the Width and Height of a door or window type. A length saved before Revit 2021, which names no spec, gets its SI value from m_unitType 0, the only code read. Families before Revit 2015 are not read. Not measured against Revit's export of the family placed in a project.",
+      "user_impact": "rvt-info lists a family's types and their parameter values from the family's own records, not only the PartAtom text Revit writes at save."
+    },
+    {
       "id": "ifc-revit-property-sets",
       "area": "parameters",
       "name": "Revit's own property sets, one per parameter group, in rvt-ifc --revit-property-sets",

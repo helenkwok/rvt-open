@@ -138,18 +138,22 @@ impl ElementParameters {
         id.and_then(|id| self.elements.get(&u64::from(id)))
             .into_iter()
             .flatten()
-            .filter_map(|parameter| {
-                let mut value = serde_json::to_value(parameter).ok()?;
-                // `scope` names what `level` does, as APS lists instance and
-                // type properties.
-                let scope = value.get("level").cloned();
-                if let (Some(object), Some(scope)) = (value.as_object_mut(), scope) {
-                    object.insert("scope".into(), scope);
-                }
-                Some(value)
-            })
+            .filter_map(json_entry)
             .collect()
     }
+}
+
+/// `parameter` as the JSON entry `docs/schemas/decoded-elements.schema.json`
+/// describes.
+pub(crate) fn json_entry(parameter: &ElementParameter) -> Option<Value> {
+    let mut value = serde_json::to_value(parameter).ok()?;
+    // `scope` names what `level` does, as APS lists instance and
+    // type properties.
+    let scope = value.get("level").cloned();
+    if let (Some(object), Some(scope)) = (value.as_object_mut(), scope) {
+        object.insert("scope".into(), scope);
+    }
+    Some(value)
 }
 
 /// What one record contributes.
@@ -617,7 +621,7 @@ fn read_selected(
     Ok(result)
 }
 
-fn parameter(
+pub(crate) fn parameter(
     parameter_id: i64,
     storage_type: &str,
     raw: &Fv,
