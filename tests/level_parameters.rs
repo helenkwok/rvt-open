@@ -390,3 +390,71 @@ fn level_parameters_survey_are_revits(k: usize, n: usize) {
 }
 
 split!(level_parameters_survey_are_revits, level_parameters_survey_are_revits, s0 0, s1 1, s2 2, s3 3, s4 4, s5 5, s6 6, s7 7, s8 8, s9 9, s10 10, s11 11, s12 12, s13 13, s14 14, s15 15, s16 16, s17 17, s18 18, s19 19, s20 20, s21 21, s22 22, s23 23, s24 24, s25 25, s26 26);
+
+/// `Top Constraint` of the nine curtain walls of Autodesk's `rac_basic` sample
+/// project, by `Tag`, in Revit's own IFC4 export of its 2024 save.
+const CURTAIN_WALL_TOPS: [(&str, &str); 9] = [
+    ("423099", "Up to level: Roof Line"),
+    ("428797", "Up to level: Roof Line"),
+    ("704275", "Up to level: Ceiling"),
+    ("707722", "Up to level: Roof Line"),
+    ("708088", "Up to level: Roof Line"),
+    ("709245", "Up to level: Roof Line"),
+    ("846939", "Up to level: Ceiling"),
+    ("847436", "Up to level: Ceiling"),
+    ("977377", "Up to level: Level 2"),
+];
+
+/// On each save from 2015 to 2024 the curtain walls of `rac_basic` have the
+/// same `Top Constraint`, and 39 of its 47 other walls have one.
+///
+/// Runs against `RVT_AUTODESK_SAMPLES_DIR`
+/// (`<year>/rac_basic_sample_project.rvt`); skips the saves that are absent.
+fn curtain_walls_keep_their_top_constraint(k: usize, n: usize) {
+    let Some(dir) = std::env::var_os("RVT_AUTODESK_SAMPLES_DIR").map(PathBuf::from) else {
+        eprintln!("skipping: RVT_AUTODESK_SAMPLES_DIR is not set");
+        return;
+    };
+    let expected: BTreeMap<String, Option<String>> = CURTAIN_WALL_TOPS
+        .iter()
+        .map(|(tag, top)| (tag.to_string(), Some(format!("IFCLABEL('{top}')"))))
+        .collect();
+    for year in crate::shard(2015..=2024, k, n) {
+        let path = dir.join(format!("{year}/rac_basic_sample_project.rvt"));
+        if !path.exists() {
+            eprintln!("skipping: {} absent", path.display());
+            continue;
+        }
+        let mut rf = RevitFile::open(&path).expect("open");
+        let result = RvtDocExporter
+            .export_with_diagnostics(&mut rf)
+            .expect("export");
+        let step = write_step(&result.model);
+        let values = constraints(&step);
+        // Tag -> Top Constraint, of every element written as `entity`.
+        let tops = |entity: &str| -> BTreeMap<String, Option<String>> {
+            entities(&step)
+                .values()
+                .filter(|(written, _)| written == entity)
+                .filter_map(|(_, args)| {
+                    let tag = split_args(args)
+                        .get(7)?
+                        .trim()
+                        .trim_matches('\'')
+                        .to_string();
+                    let top = values.get(&(tag.clone(), "Top Constraint".into())).cloned();
+                    Some((tag, top))
+                })
+                .collect()
+        };
+        assert_eq!(tops("IFCCURTAINWALL"), expected, "{year}: curtain walls");
+        let walls = tops("IFCWALL");
+        assert_eq!(
+            (walls.len(), walls.values().flatten().count()),
+            (47, 39),
+            "{year}: walls, and those with a Top Constraint"
+        );
+    }
+}
+
+split!(curtain_walls_keep_their_top_constraint, curtain_walls_keep_their_top_constraint, s0 0, s1 1, s2 2, s3 3, s4 4);
