@@ -48,6 +48,7 @@
 -1155065	Dimensions	IFCLENGTHMEASURE	label
 -1154695	Construction	IFCIDENTIFIER	label
 -1154694	Construction	IFCIDENTIFIER	label
+-1154647	Constraints	IFCLENGTHMEASURE	value
 -1154619	Identity Data	IFCTEXT	label
 -1154617	Construction	IFCTEXT	label
 -1154616	Construction	IFCTEXT	label
@@ -570,6 +571,7 @@
 -1005430	Analytical Properties	IFCTHERMALTRANSMITTANCEMEASURE	label
 -1005198	Visualization	IFCTEXT	label
 -1005195	Visualization	IFCTEXT	label
+-1005193	Dimensions	IFCLENGTHMEASURE	value
 -1005155	Constraints	IFCLENGTHMEASURE	label
 -1005133	Materials and Finishes	IFCLABEL	label
 -1004011	Graphics	IFCBOOLEAN	label
@@ -593,6 +595,7 @@
 -1002107	Materials and Finishes	IFCLABEL	file+label
 -1002106	Graphics	IFCLABEL	file+label
 -1002053	Identity Data	IFCIDENTIFIER	label
+-1002001	Identity Data	IFCTEXT	value
 -1002000	Other	IFCLABEL	label
 -1001954	Structural	IFCBOOLEAN	file+label
 -1001951	Constraints	IFCLENGTHMEASURE	file+label
@@ -650,6 +653,8 @@
 -1001362	Constraints	IFCLENGTHMEASURE	label
 -1001361	Constraints	IFCLENGTHMEASURE	label
 -1001360	Constraints	IFCLENGTHMEASURE	label
+-1001320	Constraints	IFCLENGTHMEASURE	value
+-1001306	Constraints	IFCLENGTHMEASURE	value
 -1001305	Dimensions	IFCLENGTHMEASURE	label
 -1001304	Dimensions	IFCLENGTHMEASURE	label
 -1001302	Dimensions	IFCLENGTHMEASURE	category+label

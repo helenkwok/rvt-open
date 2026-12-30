@@ -49,8 +49,9 @@ the browser tab, with no upload.
 On Revit 2023 to 2027 files, and experimentally on 2015 to 2022 ones, `rvt-elements` and Python also list each
 element's saved parameters, named where the file defines them, and
 `rvt-ifc --revit-property-sets` writes the named ones in Revit's own property
-sets. IFC4 base quantities are written by default; `--no-base-quantities`
-leaves them out.
+sets. A family type's built-in slot is read where Revit's export shows which
+field holds it. IFC4 base quantities are written by default;
+`--no-base-quantities` leaves them out.
 
 `rvt-info` lists a family's types and their parameter values from the family's
 own records (`family_type_records`), beside the text Revit wrote in `PartAtom`

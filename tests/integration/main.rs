@@ -89,6 +89,8 @@ mod binary_inventory;
 mod boxless_room;
 #[path = "../builtin_catalog_sources.rs"]
 mod builtin_catalog_sources;
+#[path = "../builtin_family_slots.rs"]
+mod builtin_family_slots;
 #[path = "../category_type_phase.rs"]
 mod category_type_phase;
 #[path = "../cli_ergonomics.rs"]
