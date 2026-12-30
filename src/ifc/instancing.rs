@@ -242,10 +242,13 @@ pub fn register_parts(
 
 /// The parts (symbol mesh, transform into the element's frame) of the element
 /// at `index`, when its body is still exactly the one [`register_parts`] gave
-/// it (no later pass changed it).
+/// it (no later pass changed it). `None` for a beam of several parts: its
+/// `Axis` is a 2D map beside its Body map (`plan_maps`), so its parts are
+/// drawn merged, through a map as one.
 pub fn parts_of(model: &IfcModel, index: usize) -> Option<&[(usize, Frame)]> {
     let parts = model.instancing.instances.get(&index)?;
     let IfcEntity::BuildingElement {
+        ifc_type,
         solid_shape:
             Some(SolidShape::TriangulatedFaceSet {
                 vertices_feet,
@@ -258,6 +261,9 @@ pub fn parts_of(model: &IfcModel, index: usize) -> Option<&[(usize, Frame)]> {
     else {
         return None;
     };
+    if ifc_type == "IFCBEAM" && parts.len() > 1 {
+        return None;
+    }
     // the symbol meshes carry no texture coordinates: a textured body is
     // drawn whole.
     if !uvs.is_empty() {

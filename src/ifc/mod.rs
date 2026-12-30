@@ -109,6 +109,7 @@ pub mod ifc_options;
 pub mod ifcx_revit_elements;
 pub mod ifcx_writer;
 pub mod instancing;
+mod mesh_beam_ends;
 mod mesh_volume;
 mod mesh_wall_quantities;
 pub mod meshopt;

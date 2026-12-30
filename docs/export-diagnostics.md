@@ -151,7 +151,7 @@ drawn from that reader, or one of its other `*Source` property values
 | `PlacementAxesSource` `stored_axes_reversed_by_flips` (a door or window set in a plain wall) | `instance_transform`, `native_opening`, `opening_host_wall` | `agreeing` or `current`, `native` | `instance_transform`: the stored X axis, as for an oriented box (the door's `BodySource` is its saved mesh or its record box, so the transform is listed from this property). `native_opening`: the header of the door's or window's current native record (`FamilyInstance`), which gives the hand flip and the facing flip. `opening_host_wall`: `parts`, the host wall's current native record, whose curve the axis runs along (the record is the host's, so it is its `native_wall` copied to the door). |
 | `PlacementAxesSource` `stored_axes_reversed_by_flips_and_host_wall_flip` (a door or window rvt-open binds to no plain wall, placed by the curtain wall its own native record's `m_hostId` names, in which Revit's export cuts no opening: the stored X axis, reversed where its two flips differ or that curtain wall's `m_isFlipped` is set, but not both) | `instance_transform`, `native_opening`, `opening_host_wall` | `agreeing` or `current`, `native` | As `stored_axes_reversed_by_flips`, with `opening_host_wall` the native record of the curtain wall `m_hostId` names, whose curve the axis runs along and whose flip the rule reads. |
 | `partition_family_instance_turned_box`, `partition_family_instance_oriented_box` | `instance_transform` | `agreeing` or `current` | The element-data header of the copy: the lowest-numbered partition's where the copies agree, the current partition's where they differ. |
-| `saved_graphics_mesh` | `saved_graphics` | `native` | The header of the element's current graphics record. |
+| `saved_graphics_mesh`, and `BodyEndsSource` `saved_graphics_mesh` (a beam along its line whose ends are its saved mesh's) | `saved_graphics` | `native` | The header of the element's current graphics record. |
 | `native_spiral_run_treads` | `native_run` | `native` | The header of the run's current native record. |
 | `native_spiral_run_treads` | `native_run_type` | `native` | `parts`: the header of the run type's current native record, which gives the tread thickness, the nosing and the type's name. |
 | `native_landing_tread` | `native_landing` | `native` | The header of the landing's current native record, which gives its outline and top. |
@@ -189,8 +189,8 @@ value with neither a source nor a stated gap. A row is one of
 
 - `Sourced`: every element that carries the value has a value source from each
   reader of the row (and from one of its alternatives): `BodyHeightSource`,
-  `BodyBaseSource`, `BodyEndSource`, `PlacementAxesSource`, `ThicknessSource`
-  and `SpaceOutlineSource`, whose readers the table above names and which the
+  `BodyBaseSource`, `BodyEndSource`, `BodyEndsSource`, `PlacementAxesSource`,
+  `ThicknessSource` and `SpaceOutlineSource`, whose readers the table above names and which the
   export lists from the property's value (`property_readers`), not only from
   the body's;
 - `Checked`: another check covers it, `BodySource` by `COVERAGE` and

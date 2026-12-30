@@ -6,7 +6,10 @@
 //! from its mesh (the Snowdon Towers structural model's beams reach 2.37 times
 //! its width), so the beams the saved graphics move off their line are those
 //! whose sections are not their rectangles: 197 of the 320 on the 2023 basic
-//! structural sample and 536 of the 923 on Snowdon Towers' structural model.
+//! structural sample and 546 of the 923 on Snowdon Towers' structural model.
+//! Ten of the 546 are sloped beams whose record box is over twice as wide as
+//! their closed mesh; drawn from it, all ten have the extents of Revit's own
+//! export, which none had along its line.
 //! Reads `RVT_REVIT_2023_DIR` and `RVT_REVIT_2024_DIR` (from the download
 //! host, see `research/autodesk-sample-projects.tsv`); skips what is absent.
 
@@ -70,6 +73,6 @@ fn snowdon_structural_beams_leave_their_line_for_their_sections() {
         "RVT_REVIT_2024_DIR",
         "snowdon_towers_sample_structural.rvt",
         923,
-        536,
+        546,
     );
 }
