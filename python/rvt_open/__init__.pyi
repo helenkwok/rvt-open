@@ -348,8 +348,8 @@ class RevitFile:
 
         A ``UserWarning`` says how many of the file's elements aren't in the
         list, where a partition is over the stream limit the file was opened with
-        (``max_stream_bytes``). Raises ``ValueError``
-        where none can be read.
+        (``max_stream_bytes``). The inflate limits don't bound this read.
+        Raises ``ValueError`` where none can be read.
         """
 
     def element_counts(self) -> TypedElementCounts:

@@ -908,7 +908,8 @@ impl PyRevitFile {
     /// `design_option_id`, on Revit 2015 to 2027.
     ///
     /// A `UserWarning` says how many of the file's elements aren't in the list,
-    /// where a partition is over the limits the file was opened with. Raises
+    /// where a partition is over the stream limit the file was opened with
+    /// (`max_stream_bytes`). The inflate limits don't bound this read. Raises
     /// `ValueError` where none can be read.
     fn saved_elements<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyList>> {
         let read = py.detach(|| elements::saved_elements_lossy(&mut self.inner));

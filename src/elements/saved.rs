@@ -51,10 +51,11 @@ pub struct SavedElement {
 ///
 /// The list is complete where each element that `Global/ElemTable` declares is in it. Where
 /// some aren't, a `saved-elements-missing` warning says how many, `skipped_records` counts them
-/// and `failed_streams` names the partitions that weren't read because they are over the limits
-/// the file was opened with ([`crate::reader::OpenLimits`]). Where no record can be read, as on
-/// a family file or one of another release, the list is empty and the warning is
-/// `saved-elements-unread`.
+/// and `failed_streams` names the partitions that weren't read because they are over the stream
+/// limit the file was opened with ([`crate::reader::OpenLimits::max_stream_bytes`]). The inflate
+/// limits don't bound this read: what they refuse, the segment reader inflates itself. Where no
+/// record can be read, as on a family file or one of another release, the list is empty and the
+/// warning is `saved-elements-unread`.
 pub fn saved_elements_lossy(rf: &mut RevitFile) -> Decoded<Vec<SavedElement>> {
     let options = Options {
         graph_classes: Some(BTreeSet::new()),
@@ -124,7 +125,7 @@ pub fn saved_elements_lossy(rf: &mut RevitFile) -> Decoded<Vec<SavedElement>> {
         String::new()
     } else {
         let streams = diagnostics.failed_streams.join(", ");
-        format!(": {streams} is over the limits the file was opened with")
+        format!(": {streams} is over the stream limit the file was opened with")
     };
     diagnostics.skipped_records = missing;
     diagnostics.warn(Warning::new(

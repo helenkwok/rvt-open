@@ -398,9 +398,10 @@ where the element has one, `level_id`, `owner_view_id`, `family_id`,
 Curtain grid lines, top rails, groups, views and types are among them, so this
 is the list to match a file with another program's by. `class_name` is the
 file's own name for the class (`SWall`, `CurtainGridLine`), which isn't always
-the Revit API's. Revit 2015 to 2027. Where a partition is over the limits the
-file was opened with, a `UserWarning` says how many of the file's elements
-aren't in the list.
+the Revit API's. Revit 2015 to 2027. Where a partition is over the stream
+limit the file was opened with (`max_stream_bytes`), a `UserWarning` says how
+many of the file's elements aren't in the list. The inflate limits don't bound
+this read.
 JSON contract: [`all-elements.schema.json`](schemas/all-elements.schema.json).
 CLI mirror: `rvt-elements file.rvt --all`.
 
