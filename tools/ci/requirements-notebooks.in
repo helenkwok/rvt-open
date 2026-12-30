@@ -4,4 +4,4 @@
 # requirements-notebooks.txt pins this and every dependency with its hashes, and pip installs it with
 # --require-hashes; after changing a pin here, regenerate it with the uv command at its top.
 marimo==0.25.2
-maturin==1.16.0
+maturin==1.17.0
