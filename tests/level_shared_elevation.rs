@@ -10,8 +10,17 @@
 //!
 //! Runs against `RVT_NORDIC_LCA_DIR`, a folder holding the `.rvt`. Skips when
 //! absent.
+//!
+//! Two building stories may share an elevation as well, and both stay storeys;
+//! that check makes its own Levels and reads no file.
 
 use rvt::RevitFile;
+use rvt::ifc::{BuilderOptions, Storey, build_ifc_model, write_step};
+use rvt::research::partition_element_records::{CONTAINER_NONE, PLACEMENT_KIND_INSTANCE};
+use rvt::research::partition_level_records::{
+    NameElevationBlock, PartitionLevelRecord, is_building_storey, levels_from_records_and_blocks,
+    recovered_levels_are_a_storey_set,
+};
 use std::path::PathBuf;
 
 const REVIT_STOREYS_M: [(&str, f64); 8] = [
@@ -56,6 +65,61 @@ fn nordic_housing_timber_keeps_its_storeys() {
                 .iter()
                 .any(|(n, m)| n == name && (m - metres).abs() < 1e-3),
             "{name} at {metres} m not recovered: {storeys:?}"
+        );
+    }
+}
+
+#[test]
+fn two_building_stories_at_one_elevation_are_both_storeys() {
+    const LEVELS: [(u32, &str); 2] = [(311, "Level 1"), (694, "Level 1 Furniture")];
+    let records = LEVELS.map(|(element_id, _)| PartitionLevelRecord {
+        stream: "Partitions/0".into(),
+        offset: 0,
+        element_id,
+        flags: 0,
+        container: CONTAINER_NONE,
+        placement_kind: PLACEMENT_KIND_INSTANCE,
+    });
+    let blocks = LEVELS.map(|(element_id, name)| NameElevationBlock {
+        element_id,
+        name: name.into(),
+        elevation_feet: 0.0,
+        building_story: Some(true),
+        offset: 0,
+    });
+
+    let levels = levels_from_records_and_blocks(&records, blocks);
+    assert!(
+        recovered_levels_are_a_storey_set(&records, &levels),
+        "two building stories at one elevation were refused: {levels:?}"
+    );
+    assert!(levels.iter().all(is_building_storey), "{levels:?}");
+
+    let storeys = levels
+        .into_iter()
+        .map(|level| Storey {
+            name: level.name,
+            elevation_feet: level.elevation_feet,
+        })
+        .collect();
+    let step = write_step(&build_ifc_model(
+        &[],
+        BuilderOptions {
+            storeys,
+            ..Default::default()
+        },
+    ));
+    let written: Vec<&str> = step
+        .lines()
+        .filter(|line| line.contains("IFCBUILDINGSTOREY("))
+        .collect();
+    assert_eq!(written.len(), LEVELS.len(), "{written:?}");
+    for (_, name) in LEVELS {
+        assert!(
+            written
+                .iter()
+                .any(|line| line.contains(&format!("'{name}'"))),
+            "{name} not written: {written:?}"
         );
     }
 }
