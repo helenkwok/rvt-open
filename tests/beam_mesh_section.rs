@@ -1,9 +1,13 @@
 //! Hand-made beams and saved meshes: a mesh with less than the body's section
 //! is another body, not the same beam between other ends, and a beam of several
-//! saved parts is still drawn through a map, which carries its `Axis`.
+//! saved parts is still drawn through a map, which carries its `Axis`, with its
+//! own cut ends.
 
-use rvt::ifc::entities::{BrepTriangle, Extrusion, IfcEntity};
+use rvt::ifc::entities::{
+    BrepTriangle, Extrusion, IfcEntity, Property, PropertySet, PropertyValue, SolidShape,
+};
 use rvt::ifc::instancing::{SymbolMesh, register_parts};
+use rvt::ifc::saved_meshes::{SAVED_MESH_BODY_SOURCE, unify_instances};
 use rvt::ifc::{ExportConvention, IfcModel};
 use serde_json::{Value, json};
 
@@ -105,4 +109,58 @@ fn a_beam_of_two_parts_is_drawn_through_a_map() {
             ..
         }
     ));
+}
+
+#[test]
+fn beams_of_two_parts_keep_their_own_cut_ends() {
+    // Two beams of the same triangles, 8 ft long; the second is cut 0.003 ft
+    // (0.9 mm) further on, within what `unify_instances` takes as a rounding.
+    let ends = [8.0, 8.003];
+    let part = |end: f64, z: f64| SymbolMesh {
+        vertices_feet: vec![[0.0, 0.0, z], [end, 0.0, z], [0.0, 1.0, z]],
+        triangles: vec![BrepTriangle(0, 1, 2)],
+        face_materials: Vec::new(),
+    };
+    let mut saved = beam();
+    if let IfcEntity::BuildingElement { property_set, .. } = &mut saved {
+        *property_set = Some(PropertySet {
+            name: "Record".into(),
+            properties: vec![Property {
+                name: "BodySource".into(),
+                value: PropertyValue::Text(SAVED_MESH_BODY_SOURCE.into()),
+            }],
+        });
+    }
+    let mut model = IfcModel {
+        entities: vec![saved.clone(), saved],
+        convention: ExportConvention::Revit,
+        ..Default::default()
+    };
+    for (index, end) in ends.into_iter().enumerate() {
+        let parts = vec![(part(end, 0.0), None), (part(end, 1.0), None)];
+        assert!(register_parts(&mut model, index, parts));
+    }
+    unify_instances(&mut model);
+    rvt::ifc::body_geometry::share_shapes_by_convention(&mut model);
+    // Each is still drawn through a map, which its `Axis` needs, to its own end.
+    let drawn: Vec<f64> = model
+        .entities
+        .iter()
+        .map(|entity| {
+            let IfcEntity::BuildingElement {
+                representation_map_index: Some(map),
+                ..
+            } = entity
+            else {
+                panic!("drawn through a map");
+            };
+            let SolidShape::TriangulatedFaceSet { vertices_feet, .. } =
+                &model.representation_maps[*map].shape
+            else {
+                panic!("a mesh");
+            };
+            vertices_feet.iter().map(|v| v[0]).fold(f64::MIN, f64::max)
+        })
+        .collect();
+    assert_eq!(drawn, ends);
 }

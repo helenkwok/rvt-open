@@ -3437,7 +3437,12 @@ fn local_body(
     ))
 }
 
-fn unify_instances(model: &mut IfcModel) -> (usize, usize, usize) {
+/// Give bodies drawn from saved meshes that differ by a rounding the vertices
+/// of the first, so that they share one map. An instance of symbol meshes, and
+/// a beam merged from several parts, keeps its own. Public for
+/// `tests/beam_mesh_section.rs`.
+#[doc(hidden)]
+pub fn unify_instances(model: &mut IfcModel) -> (usize, usize, usize) {
     use std::hash::{Hash, Hasher};
     const FLOOR: f64 = 0.002 / 0.3048;
     const CEILING: f64 = 0.025 / 0.3048;
