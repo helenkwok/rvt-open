@@ -400,6 +400,6 @@ fn template_increments_are_accepted_only_where_they_forward_alike() {
 /// The values compared on each public Revit 2020 family. The second prints its
 /// lengths in feet and inches, so only its types are compared.
 const BLEND_FAMILIES: [(&str, usize); 2] = [
-    ("test__System__FamilyDocument__familyDocumentTests.rfa", 21),
+    ("test__System__FamilyDocument__familyDocumentTests.rfa", 24),
     ("Column_Square_Tollerance.rfa", 0),
 ];

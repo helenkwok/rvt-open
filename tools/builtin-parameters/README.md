@@ -10,6 +10,8 @@
 | names in the 12 other languages | Revit 2027 help: the term at the same place of the same topic in each language, for a name found as an exact structured term of an English topic; only names with one term on every topic, in all 12 languages | `help-terms.tsv` | `derive_help.py` (the topic list is the first column of `help-terms.tsv`; the match is by machine) |
 | category names | the `Category` property of Revit's own IFC export of public samples, joined to the category id the exporter reads for each element (`element_categories`); the most voted name of an id. Where it has none, the term of `program_names` (Revit's help) | `category-names.tsv` | `derive_categories.py` over the output of `examples/header_categories.rs` |
 
+The rows of `group-spec.tsv` whose route is `value` are not made by `derive_ifc.py`: their property was matched by its value in Revit's export of public samples, not by its label. Keep them when regenerating the file. One of them disagrees with the answer key's spec: Default Elevation (-1154647) is a length in Revit's export and a number in the API.
+
 Source codes, one per field in the order name, enum name, storage type, spec, group, localized names: `R` API reference, `F` stored values of files, `E` IFC export, `H` machine-matched help terms, `-` none.
 
 The ids are the reference's `BuiltInParameter` members plus seven ids no public source names (-1154658, -1154657, -1140313, -1017024, -1017023, -1006800, -1005051), kept with an empty name.

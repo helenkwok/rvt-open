@@ -179,13 +179,29 @@ pub fn project(graph: &ObjectGraph) -> Result<Option<Definition>> {
 }
 
 /// Built-in length parameters read from a family type's own slots
-/// (`FamilySymbol.m_pParams`) with no definition record: a door's or
-/// window's type Width (-1001301) and Height (-1001300), in feet. On the
-/// tiny reference models (fixtures-tiny-1, Revit 2018 to 2027) every door
-/// and window type slot holds the Width and Height the Revit API reports
-/// for its instance. A slot flagged as an instance parameter holds the
-/// family's default, not the type's value, and is not read.
-pub const FAMILY_SLOT_LENGTHS: &[i64] = &[-1_001_301, -1_001_300];
+/// (`FamilySymbol.m_pParams`) with no definition record, in feet. Every
+/// field of a built-in's slot is filled, so the field is the one whose value
+/// Revit's own export shows: a door's or window's type Width (-1001301) and
+/// Height (-1001300) are also the Revit API's on every door and window type
+/// slot of the tiny reference models (fixtures-tiny-1, Revit 2018 to 2027);
+/// the others are matched against Revit's IFC export of public samples with
+/// Revit property sets. A slot flagged as an instance parameter holds the
+/// family's default, not the type's value, and is not read. The Offset Width
+/// and Offset Height slots (-1114211, -1114212) are not listed: read this way
+/// their values are mostly not those Revit's export writes.
+pub const FAMILY_SLOT_LENGTHS: &[i64] = &[
+    -1_001_301, -1_001_300, -1_001_302, -1_001_304, -1_001_305, -1_001_306, -1_001_320, -1_005_193,
+    -1_010_003, -1_150_126, -1_150_130, -1_154_647,
+];
+/// [`FAMILY_SLOT_LENGTHS`]'s rule for the built-ins whose slot holds another
+/// real: a number or an angle.
+pub const FAMILY_SLOT_NUMBERS: &[i64] =
+    &[-1_005_432, -1_005_433, -1_010_505, -1_140_252, -1_150_107];
+/// [`FAMILY_SLOT_LENGTHS`]'s rule for the built-ins whose slot holds a text.
+pub const FAMILY_SLOT_TEXTS: &[i64] = &[
+    -1_001_206, -1_002_500, -1_005_195, -1_005_198, -1_010_103, -1_010_105, -1_010_500, -1_010_501,
+    -1_140_034,
+];
 
 /// Each (category, binding kind)'s matching binding keys, or the message
 /// their match fails with.
@@ -470,17 +486,24 @@ impl Registry {
         Ok(())
     }
     /// Select a slot only from an independently recovered definition, or a
-    /// type slot of one of [`FAMILY_SLOT_LENGTHS`]. This does not claim
+    /// type slot of one of [`FAMILY_SLOT_LENGTHS`], [`FAMILY_SLOT_NUMBERS`] or
+    /// [`FAMILY_SLOT_TEXTS`]. This does not claim
     /// HasValue, evaluated formula values, or instance inheritance.
     pub fn resolve_slot(&self, slot: &FamilyParameterSlots) -> Option<ResolvedFamilyParameter> {
         let storage_type = if slot.parameter_id < 0 {
             match self.builtin_definitions.get(&slot.parameter_id) {
                 Some(definition) => definition.storage_type.as_str(),
-                None if FAMILY_SLOT_LENGTHS.contains(&slot.parameter_id)
-                    && !slot.stored_instance_flag
+                None if slot.stored_instance_flag => return None,
+                None if (FAMILY_SLOT_LENGTHS.contains(&slot.parameter_id)
+                    || FAMILY_SLOT_NUMBERS.contains(&slot.parameter_id))
                     && slot.double_slot.as_f64().is_some_and(f64::is_finite) =>
                 {
                     "Double"
+                }
+                None if FAMILY_SLOT_TEXTS.contains(&slot.parameter_id)
+                    && slot.string_slot.as_str().is_some() =>
+                {
+                    "String"
                 }
                 None => return None,
             }

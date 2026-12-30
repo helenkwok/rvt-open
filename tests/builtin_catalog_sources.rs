@@ -15,7 +15,7 @@ use std::path::Path;
 /// Entries, then fields filled per source: name, enum name (API reference), storage type
 /// (files), spec and group (IFC export), localized names (help).
 const ENTRIES: usize = 3812;
-const FILLED: [usize; 6] = [3805, 3805, 486, 416, 681, LOCALIZED];
+const FILLED: [usize; 6] = [3805, 3805, 486, 420, 686, LOCALIZED];
 /// Ids with a help term in at least one language, and the (id, language) terms in all: the terms
 /// the Revit API dump of the public samples shows wrong in German, Japanese or Chinese are left out.
 const LOCALIZED: usize = 1455;

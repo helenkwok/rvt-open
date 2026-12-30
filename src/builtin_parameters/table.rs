@@ -7,7 +7,7 @@
 // H = machine-matched: the term at the same place of the same Revit 2027 help topic in each of the 12
 // languages, cited per entry; - = no public source, the field is empty.
 //  - inputs: bip_enum.tsv 30fb56087a3ddbd2, bic_enum.tsv b27530a314bf49ca, storage.tsv 5d7db7d1ad93d53c,
-//    group-spec.tsv b51b41002e56dab5, enum-texts.tsv 76eae5ea8adf5c41, help-terms.tsv b8dc27668ef81871.
+//    group-spec.tsv b38b12f3caeb3ed4, enum-texts.tsv 76eae5ea8adf5c41, help-terms.tsv b8dc27668ef81871.
 //  - ids: the reference's BuiltInParameter members plus 7 ids kept with no name (no public source names them).
 //  - category names: the `Category` property of Revit's IFC export of public samples, the most voted name of each category id (category-names.tsv 30189f123a69c1a0); where it has none, the help term of `program_names`.
 //  - The Revit API dump of the public samples is the answer key only: tools/builtin-parameters/score.py.
@@ -3295,9 +3295,9 @@ pub(super) const PARAMETERS: &[(i64, &str, &str, &str, &str, &str, &str)] = &[
         "Default Elevation",
         "FAMILY_FREEINST_DEFAULT_ELEVATION",
         "",
-        "",
-        "",
-        "RR----",
+        "autodesk.spec.aec:length-2.0.0",
+        "Constraints",
+        "RR-EE-",
     ),
     (
         -1154646,
@@ -29014,9 +29014,9 @@ pub(super) const PARAMETERS: &[(i64, &str, &str, &str, &str, &str, &str)] = &[
         "Height",
         "RENDER_PLANT_HEIGHT",
         "Double",
-        "",
-        "",
-        "RRF---",
+        "autodesk.spec.aec:length-2.0.0",
+        "Dimensions",
+        "RRFEE-",
     ),
     (
         -1005192,
@@ -30542,8 +30542,8 @@ pub(super) const PARAMETERS: &[(i64, &str, &str, &str, &str, &str, &str)] = &[
         "ALL_MODEL_TYPE_NAME",
         "",
         "",
-        "",
-        "RR---H",
+        "Identity Data",
+        "RR--EH",
     ),
     (
         -1002000,
@@ -32273,18 +32273,18 @@ pub(super) const PARAMETERS: &[(i64, &str, &str, &str, &str, &str, &str)] = &[
         "Default Elevation",
         "FAMILY_WPB_DEFAULT_ELEVATION",
         "",
-        "",
-        "",
-        "RR----",
+        "autodesk.spec.aec:length-2.0.0",
+        "Constraints",
+        "RR-EE-",
     ),
     (
         -1001306,
         "Length",
         "FAMILY_LINE_LENGTH_PARAM",
         "",
-        "",
-        "",
-        "RR----",
+        "autodesk.spec.aec:length-2.0.0",
+        "Constraints",
+        "RR-EE-",
     ),
     (
         -1001305,
