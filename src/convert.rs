@@ -967,6 +967,10 @@ struct Report<'a> {
     /// (`PartAtom::family_types`); absent when it has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     family_types: Option<Vec<crate::part_atom::FamilyType>>,
+    /// The same types and their parameter values read from the family's own
+    /// records ([`family_type_records`]); absent when they are not read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    family_type_records: Option<Vec<serde_json::Value>>,
     /// The project's site (`RevitFile::site_location`), only when asked for
     /// (`rvt-info --site`): absent otherwise or when the file holds none; with
     /// `redact`, the marker [`crate::site::REDACTED`].
@@ -984,6 +988,36 @@ pub fn info_json(rf: &mut RevitFile, redact: bool) -> anyhow::Result<String> {
 /// read and added as `site` (the marker [`crate::site::REDACTED`] under
 /// `redact`). Without `site` the file's site is not read.
 pub fn info_json_with_site(rf: &mut RevitFile, redact: bool, site: bool) -> anyhow::Result<String> {
+    Ok(info_json_with_warnings(rf, redact, site)?.0)
+}
+
+/// A family's own types read from its records
+/// ([`crate::elements::parameters::family_types_lossy`]), with strings
+/// redacted under `redact`, and why where they are not read. For a file whose
+/// `PartAtom` lists types, which only a family's does: on a project the read
+/// would cost a large model's native pass for nothing.
+pub fn family_type_records(
+    rf: &mut RevitFile,
+    redact: bool,
+) -> (Option<Vec<serde_json::Value>>, Vec<String>) {
+    let read = crate::elements::parameters::family_types_lossy(rf);
+    let warnings = read.diagnostics.warnings;
+    let mut types = read.value.filter(|types| !types.is_empty());
+    if redact {
+        for family_type in types.iter_mut().flatten() {
+            crate::redact::redact_json_strings(family_type);
+        }
+    }
+    (types, warnings.into_iter().map(|w| w.message).collect())
+}
+
+/// [`info_json_with_site`], and the warnings `rvt-info` prints to stderr:
+/// what the report leaves out because it could not be read.
+pub fn info_json_with_warnings(
+    rf: &mut RevitFile,
+    redact: bool,
+    site: bool,
+) -> anyhow::Result<(String, Vec<String>)> {
     // Lossy summarise — tolerates partial parses (missing PartAtom,
     // unreadable class inventory) and reports whatever identity was found.
     let mut summary = rf.summarize_lossy()?.value;
@@ -1001,17 +1035,23 @@ pub fn info_json_with_site(rf: &mut RevitFile, redact: bool, site: bool) -> anyh
         .as_ref()
         .and_then(|atom| atom.family_types().ok())
         .filter(|types| !types.is_empty());
+    let (family_type_records, warnings) = match family_types {
+        Some(_) => family_type_records(rf, redact),
+        None => (None, Vec::new()),
+    };
     let site = match (site.then(|| rf.site_location()).flatten(), redact) {
         (None, _) => None,
         (Some(_), true) => Some(serde_json::Value::String(crate::site::REDACTED.into())),
         (Some(site), false) => Some(serde_json::to_value(site)?),
     };
-    Ok(serde_json::to_string_pretty(&Report {
+    let json = serde_json::to_string_pretty(&Report {
         summary: &summary,
         document: document.as_ref(),
         family_types,
+        family_type_records,
         site,
-    })?)
+    })?;
+    Ok((json, warnings))
 }
 
 // ---- rvt-elements -----------------------------------------------------------

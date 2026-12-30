@@ -99,9 +99,11 @@ real      family_2014_extrusions
 real      family_blend_transitions
 real      family_blends skip=a_square_frustum_has_its_closed_form_volume,sections_wound_opposite_ways_are_refused
 real      family_form_checks
+real      family_types
 real      family_voids_and_sample_walls
 real      nested_instance_sizes
 real      export_decisions_counts
+real      export_parameters_before_2023 corpus=none,furniture-2020 needs:furniture-2020=furniture_is_what_
 real      family_instance_ports
 real      fitting_nominal_diameter
 real      floor_plane_joint
@@ -122,6 +124,7 @@ real      hosted_is_external corpus=autodesk-samples
 real      is_external
 real      iter_elements_typed       skip=production_iter_elements_tier1,decode_instance_prefer_typed_fails_closed
 real      large_partition_file
+real      landing_soffits
 real      level_names
 real      level_parameters
 real      level_shared_elevation
@@ -197,6 +200,7 @@ real      typed_no_geometry_types
 real      unfilled_openings
 real      untyped_elements
 real      value_sources_offsets
+contract  viewport_turns                   corpus=none
 real      views
 real      walker_to_ifc_integration
 real      wall_layer_joins
@@ -225,7 +229,7 @@ cli       rvt_info_cli
 cli       rvt_inspect_cli
 cli       rvt_schedule_cli
 
-real      appearance_assets
+real      appearance_assets corpus=none,autodesk-samples needs:autodesk-samples=texture_lengths_agree_across_releases
 contract  binary_inventory
 contract  builtin_catalog_sources
 contract  cut_mesh_quantities

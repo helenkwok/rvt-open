@@ -189,11 +189,12 @@ fn nordic_office_concrete_draws_shared_shapes_in_place() {
             // are drawn from it. 10,835 -> 10,834 mapped items and 1,634 ->
             // 1,631 shapes: the 8 tube beams drawn as their tube (3 sections
             // where 2 boxes were) and the doors set in curtain walls placed on
-            // Revit's axes.
+            // Revit's axes. 1,631 -> 1,643 shapes: the 21 monolithic landings,
+            // 5 shapes when flat, are 17 with their flights' soffits run in.
             maps: 744,
             mapped_items: 10_834,
             bodies: 12_803,
-            shapes: 1_631,
+            shapes: 1_643,
         },
     );
 }
