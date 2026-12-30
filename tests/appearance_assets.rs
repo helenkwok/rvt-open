@@ -6,11 +6,16 @@
 
 use rvt::RevitFile;
 use rvt::appearance::{Appearance, Asset};
+use rvt::reader::OpenLimits;
 use rvt::research::native_parameters::ObjectGraph;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 fn read(name: &str) -> Option<Appearance> {
+    read_with(name, OpenLimits::default())
+}
+
+fn read_with(name: &str, limits: OpenLimits) -> Option<Appearance> {
     let Some(dir) = std::env::var_os("RVT_REVIT2024_SAMPLES_DIR").map(PathBuf::from) else {
         eprintln!("skipping: RVT_REVIT2024_SAMPLES_DIR is not set");
         return None;
@@ -20,7 +25,7 @@ fn read(name: &str) -> Option<Appearance> {
         eprintln!("skipping: {} is not there", path.display());
         return None;
     }
-    let mut rf = RevitFile::open(&path).expect("opens");
+    let mut rf = RevitFile::open_with_limits(&path, limits).expect("opens");
     Some(rvt::appearance::read(&mut rf).expect("reads"))
 }
 
@@ -186,11 +191,12 @@ fn rac_basic_assets_schemas_and_bitmaps() {
     assert!(layer["schemas"][rvt::ifc::APPEARANCE_KEY].is_object());
 }
 
-/// The decoder's default budget is unchanged: with the default options the
-/// 30 Snowdon assets whose swatch takes about 100,000 values or more are
-/// still refused; only the appearance reader raises its own budget.
+/// 30 Snowdon assets have a swatch that takes about 100,000 values or more.
+/// The default budget grows with the record, so it reads them all; a fixed
+/// one just under 100,000 refuses each of them, and only for its budget.
 #[test]
-fn default_graph_budget_unchanged() {
+fn default_graph_budget_reads_every_asset() {
+    use rvt::research::native_document::Options;
     let Some(dir) = std::env::var_os("RVT_REVIT2024_SAMPLES_DIR").map(PathBuf::from) else {
         return;
     };
@@ -199,27 +205,113 @@ fn default_graph_budget_unchanged() {
         return;
     }
     let mut rf = RevitFile::open(&path).expect("opens");
-    let options = rvt::research::native_document::Options {
+    let default = Options {
         selected_classes: ["AppearanceAssetElem".to_string()].into(),
         releases: rvt::research::native_document::FRAMED_RELEASES,
         ..Default::default()
     };
-    let mut refused = 0;
-    rvt::research::native_document::extract(&mut rf, &options, |r| {
-        if r.graph.is_none() {
-            refused += 1;
-            assert!(
-                r.diagnostic
-                    .as_deref()
-                    .is_some_and(|d| d.contains("budget exceeded")),
-                "{:?}",
-                r.diagnostic
-            );
-        }
-        Ok(())
-    })
-    .expect("extracts");
-    assert_eq!(refused, 30);
+    let fixed = Options {
+        max_graph_values: 99_999,
+        ..default.clone()
+    };
+    for (options, expected) in [(default, 0), (fixed, 30)] {
+        let mut refused = 0;
+        rvt::research::native_document::extract(&mut rf, &options, |r| {
+            if r.graph.is_none() {
+                refused += 1;
+                assert!(
+                    r.diagnostic
+                        .as_deref()
+                        .is_some_and(|d| d.contains("budget exceeded")),
+                    "{:?}",
+                    r.diagnostic
+                );
+            }
+            Ok(())
+        })
+        .expect("extracts");
+        assert_eq!(refused, expected, "at {} values", options.max_graph_values);
+    }
+}
+
+/// What `unread` lists, as (element id, class).
+fn unread(a: &Appearance) -> Vec<(u64, &str)> {
+    a.unread
+        .iter()
+        .map(|u| (u.element_id, u.class.as_str()))
+        .collect()
+}
+
+/// A file read under a stream limit lists the partitions over it, then the
+/// materials with an older copy in a partition that was read, each once and in
+/// order. Read whole, the same file lists nothing.
+#[test]
+fn partitions_over_the_stream_limit_are_listed_unread() {
+    use crate::long_native_records::{material_record, noise_record, partitioned_file};
+    // `Partitions/2` and `Partitions/10` are over the limit
+    let mut partitions: Vec<Vec<(u32, Vec<u8>)>> = vec![Vec::new(); 12];
+    for (partition, id) in [
+        (0, 1),  // read
+        (0, 2),  // an older copy
+        (2, 2),  // its current record
+        (1, 3),  // routed to a partition without it; a later one may hold it
+        (2, 4),  // no other copy, so nothing says it is a material
+        (0, 5),  // two older copies
+        (1, 5),  //
+        (2, 5),  // its current record
+        (11, 8), // no later partition, so this is its current record
+    ] {
+        partitions[partition].push((id, material_record(id)));
+    }
+    partitions[2].push((6, noise_record(6, 100_000)));
+    partitions[10].push((7, noise_record(7, 100_000)));
+    let file = partitioned_file(&[0, 2, 3, 2, 2, 2, 10, 3], &partitions);
+    let read = |max_stream_bytes: u64| {
+        let limits = OpenLimits {
+            max_stream_bytes,
+            ..OpenLimits::default()
+        };
+        let mut rf = RevitFile::open_bytes_with_limits(file.clone(), limits).expect("opens");
+        rvt::appearance::read(&mut rf).expect("reads")
+    };
+    let materials = |a: &Appearance| -> BTreeSet<u64> {
+        let ids: BTreeSet<u64> = a.materials.iter().map(|m| m.material_id).collect();
+        assert_eq!(ids.len(), a.materials.len(), "each material once");
+        ids
+    };
+
+    let whole = read(OpenLimits::default().max_stream_bytes);
+    assert_eq!(unread(&whole), []);
+    assert_eq!(materials(&whole), [1, 2, 3, 4, 5, 8].into());
+
+    let cut = read(50_000);
+    assert_eq!(materials(&cut), [1, 8].into());
+    assert_eq!(
+        unread(&cut),
+        [
+            (0, "Partitions/2"),
+            (0, "Partitions/10"),
+            (2, ""),
+            (3, ""),
+            (5, ""),
+        ]
+    );
+    assert!(cut.unread.iter().all(|u| u.reason.contains("stream limit")));
+}
+
+/// The same on a real file, whose one partition holds every material.
+#[test]
+fn rac_basic_under_a_stream_limit_lists_its_partition() {
+    let name = "rac_basic_sample_project.rvt";
+    let limits = OpenLimits {
+        max_stream_bytes: 8 << 20,
+        ..OpenLimits::default()
+    };
+    let Some(a) = read_with(name, limits) else {
+        return;
+    };
+    assert!(a.materials.is_empty() && a.assets.is_empty());
+    assert_eq!(unread(&a), [(0, "Partitions/14")]);
 }
 
 /// `rvt-ifc --appearance` and `--ifcx-appearance` write the record and the
@@ -893,7 +985,7 @@ fn ifcx_appearance_layer_writes_the_materials_it_links() {
             .0,
     )
     .expect("JSON");
-    let mut paths: std::collections::BTreeSet<String> = main["data"]
+    let mut paths: BTreeSet<String> = main["data"]
         .as_array()
         .into_iter()
         .chain(Some(data))
@@ -918,4 +1010,358 @@ fn ifcx_appearance_layer_writes_the_materials_it_links() {
     kids.sort_by_key(Vec::len);
     // w0: its own material; w1: its layers that have an asset, in order
     assert_eq!(kids, [vec![wood.clone()], vec![paint, wood]]);
+}
+
+/// One property of a hand-made asset.
+struct Prop {
+    name: &'static str,
+    value: serde_json::Value,
+    fields: serde_json::Value,
+    children: Vec<Prop>,
+    connected: Vec<Vec<Prop>>,
+}
+
+fn prop(name: &'static str, value: serde_json::Value) -> Prop {
+    Prop {
+        name,
+        value,
+        fields: serde_json::json!({}),
+        children: Vec::new(),
+        connected: Vec::new(),
+    }
+}
+
+/// A length with its unit `ForgeTypeId` (Revit 2021 on).
+fn typed(name: &'static str, value: f64, unit: &str) -> Prop {
+    let id = format!("autodesk.unit.unit:{unit}-1.0.1");
+    Prop {
+        fields: serde_json::json!({"m_unitTypeId": {"m_typeId": id}}),
+        ..prop(name, value.into())
+    }
+}
+
+/// A length with its unit number (before Revit 2021).
+fn numbered(name: &'static str, value: f64, unit: i64) -> Prop {
+    Prop {
+        fields: serde_json::json!({"m_unit": unit}),
+        ..prop(name, value.into())
+    }
+}
+
+fn connect(name: &'static str, asset: Vec<Prop>) -> Prop {
+    Prop {
+        connected: vec![asset],
+        ..prop(name, serde_json::Value::Null)
+    }
+}
+
+/// The asset of `props` as [`rvt::appearance`] reads it from a graph.
+fn made(props: Vec<Prop>) -> Appearance {
+    type Objects = Vec<(&'static str, serde_json::Value)>;
+    type Edges = Vec<(usize, usize, usize)>;
+    fn pointers(
+        owner: usize,
+        targets: Vec<usize>,
+        next: &mut usize,
+        edges: &mut Edges,
+    ) -> Vec<serde_json::Value> {
+        targets
+            .into_iter()
+            .map(|t| {
+                *next += 1;
+                edges.push((owner, *next, t));
+                ptr(*next)
+            })
+            .collect()
+    }
+    fn add(p: Prop, objects: &mut Objects, next: &mut usize, edges: &mut Edges) -> usize {
+        let at = objects.len();
+        objects.push(("APropertyAny", serde_json::Value::Null));
+        let children = p
+            .children
+            .into_iter()
+            .map(|c| add(c, objects, next, edges))
+            .collect();
+        let connected = p
+            .connected
+            .into_iter()
+            .map(|props| {
+                let asset = objects.len();
+                objects.push(("Asset", serde_json::Value::Null));
+                let props = props
+                    .into_iter()
+                    .map(|c| add(c, objects, next, edges))
+                    .collect();
+                let list = pointers(asset, props, next, edges);
+                objects[asset].1 = serde_json::json!({"m_aAProperties": list});
+                asset
+            })
+            .collect();
+        let mut fields = p.fields;
+        fields["m_sName"] = p.name.into();
+        fields["m_value"] = p.value;
+        fields["m_aChild"] = pointers(at, children, next, edges).into();
+        fields["m_aConnected"] = pointers(at, connected, next, edges).into();
+        objects[at].1 = fields;
+        at
+    }
+    let mut objects: Objects = vec![element(1), ("AppearanceAsset", serde_json::Value::Null)];
+    // the element's pointer to its asset is at offset 1
+    let (mut next, mut edges) = (1, vec![(0, 1, 1)]);
+    let props = props
+        .into_iter()
+        .map(|p| add(p, &mut objects, &mut next, &mut edges))
+        .collect();
+    let list = pointers(1, props, &mut next, &mut edges);
+    objects[1].1 = serde_json::json!({"m_Name": "made", "m_Asset": {"m_aAProperties": list}});
+    let mut a = Appearance::default();
+    a.add_graph(7, "AppearanceAssetElem", &graph(&objects, &edges));
+    assert_eq!(unread(&a), []);
+    a
+}
+
+fn close(a: Option<[f64; 2]>, b: [f64; 2]) -> bool {
+    a.is_some_and(|a| (0..2).all(|i| (a[i] - b[i]).abs() < 1e-9))
+}
+
+fn bitmap(image: &str) -> Prop {
+    prop("unifiedbitmap_Bitmap", image.into())
+}
+
+#[test]
+fn texture_settings_are_typed_and_in_feet() {
+    let a = made(vec![connect(
+        "generic_diffuse",
+        vec![
+            bitmap("1/mats/a.png||b.png"),
+            typed("texture_RealWorldScaleX", 18.0, "inches"),
+            typed("texture_RealWorldScaleY", 304.8, "millimeters"),
+            typed("texture_RealWorldOffsetX", 30.48, "centimeters"),
+            typed("texture_RealWorldOffsetY", 0.3048, "meters"),
+            prop("texture_WAngle", 45.0.into()),
+            prop("texture_URepeat", true.into()),
+            prop("texture_VRepeat", false.into()),
+            // an older name beside Revit's is not the one read
+            typed("unifiedbitmap_RealWorldScaleX", 9.0, "feet"),
+        ],
+    )]);
+    let t = a.assets[0].asset.textures();
+    assert_eq!(t.len(), 1);
+    assert_eq!(t[0].slot, "generic_diffuse");
+    assert_eq!(t[0].images, ["1/mats/a.png", "b.png"]);
+    assert!(close(t[0].size_feet, [1.5, 1.0]), "{:?}", t[0]);
+    assert!(close(t[0].offset_feet, [1.0, 1.0]), "{:?}", t[0]);
+    assert_eq!(t[0].turn_degrees, Some(45.0));
+    assert_eq!(t[0].repeats, Some([true, false]));
+}
+
+#[test]
+fn unit_numbers_before_revit_2021() {
+    let a = made(vec![
+        numbered("centimeters", 30.48, 1),
+        numbered("millimeters", 304.8, 2),
+        numbered("feet", 1.0, 3),
+        numbered("inches", 12.0, 6),
+        numbered("unknown_number", 1.0, 4),
+        typed("unknown_type", 1.0, "furlongs"),
+        prop("no_unit", 1.0.into()),
+    ]);
+    let feet: Vec<Option<f64>> = a.assets[0]
+        .asset
+        .properties
+        .iter()
+        .map(|p| p.length_feet())
+        .collect();
+    for f in &feet[..4] {
+        assert!(f.is_some_and(|f| (f - 1.0).abs() < 1e-9), "{feet:?}");
+    }
+    assert_eq!(&feet[4..], [None, None, None]);
+}
+
+#[test]
+fn older_property_names_and_nested_textures() {
+    let mut list = prop("list", serde_json::Value::Null);
+    list.children = vec![connect(
+        "surface_normal",
+        vec![prop("bumpmap_Bitmap", "normal.png".into())],
+    )];
+    let a = made(vec![
+        connect(
+            "concrete_color",
+            vec![
+                bitmap("old.png"),
+                numbered("unifiedbitmap_RealWorldScaleX", 12.0, 6),
+                numbered("unifiedbitmap_RealWorldScaleY", 2.0, 3),
+                // one offset without the other, and an unknown unit
+                numbered("unifiedbitmap_RealWorldOffsetX", 1.0, 3),
+                numbered("unifiedbitmap_RealWorldOffsetY", 1.0, 99),
+                prop("unifiedbitmap_WAngle", 90.0.into()),
+                prop("unifiedbitmap_URepeat", false.into()),
+                prop("unifiedbitmap_VRepeat", true.into()),
+                connect("common_Tint_color", vec![bitmap("tint.png")]),
+            ],
+        ),
+        list,
+        // a slot with no image set, and a connected asset that is not a bitmap
+        connect("generic_bump_map", vec![bitmap("")]),
+        connect("generic_glossiness", vec![prop("noise_Size", 1.0.into())]),
+    ]);
+    let t = a.assets[0].asset.textures();
+    let slots: Vec<&str> = t.iter().map(|t| t.slot.as_str()).collect();
+    assert_eq!(
+        slots,
+        ["concrete_color", "common_Tint_color", "surface_normal"]
+    );
+    assert!(close(t[0].size_feet, [1.0, 2.0]), "{:?}", t[0]);
+    assert_eq!(t[0].offset_feet, None);
+    assert_eq!(t[0].turn_degrees, Some(90.0));
+    assert_eq!(t[0].repeats, Some([false, true]));
+    assert_eq!(t[2].images, ["normal.png"]);
+    assert_eq!(
+        (
+            t[2].size_feet,
+            t[2].offset_feet,
+            t[2].turn_degrees,
+            t[2].repeats
+        ),
+        (None, None, None, None)
+    );
+}
+
+/// Every length below `asset`, by where it is, with its unit number where it
+/// has one.
+fn lengths(asset: &Asset, at: &str, out: &mut BTreeMap<String, (Option<i64>, f64)>) {
+    for p in &asset.properties {
+        let at = format!("{at}/{}", p.name);
+        if let Some(feet) = p.length_feet() {
+            let number = p.fields.get("m_unit").and_then(serde_json::Value::as_i64);
+            out.insert(at.clone(), (number, feet));
+        }
+        for (i, connected) in p.connected.iter().enumerate() {
+            lengths(connected, &format!("{at}/{i}"), out);
+        }
+    }
+}
+
+/// Each material's textures, by slot and images, with their sizes.
+type Sizes = BTreeMap<(String, String, Vec<String>), [f64; 2]>;
+
+/// The same projects as Autodesk published them for releases before and
+/// after 2021 (`RVT_AUTODESK_SAMPLES_DIR`): every length reads in feet, and a
+/// material's texture keeps its size, and each asset length its value in
+/// feet, when the unit number becomes a `ForgeTypeId`.
+#[test]
+fn texture_lengths_agree_across_releases() {
+    let Some(dir) = std::env::var_os("RVT_AUTODESK_SAMPLES_DIR").map(PathBuf::from) else {
+        eprintln!("skipping: RVT_AUTODESK_SAMPLES_DIR is not set");
+        return;
+    };
+    let (mut read, mut compared) = (0, 0);
+    let mut numbers = BTreeMap::new();
+    // by unit number, the lengths equal in the saves either side of 2021
+    let mut kept = BTreeMap::new();
+    for project in ["rac_basic", "rst_basic", "rac_advanced"] {
+        let mut before: Option<(u32, Sizes)> = None;
+        let mut old_lengths = BTreeMap::new();
+        for year in 2015..=2027 {
+            let path = dir.join(format!("{year}/{project}_sample_project.rvt"));
+            if !path.exists() {
+                continue;
+            }
+            read += 1;
+            let mut rf = RevitFile::open(&path).expect("opens");
+            let a = rvt::appearance::read(&mut rf).expect("reads");
+            let (mut lengths, mut unresolved) = (0, BTreeSet::new());
+            let mut stack: Vec<&Asset> = a.assets.iter().map(|x| &x.asset).collect();
+            stack.extend(a.assets.iter().flat_map(|x| x.asset.connected()));
+            for p in stack.iter().flat_map(|x| &x.properties) {
+                if p.kind != "Distance" {
+                    continue;
+                }
+                lengths += 1;
+                let unit = p
+                    .fields
+                    .get("m_unitTypeId")
+                    .or_else(|| p.fields.get("m_unit"));
+                if let Some(n) = p.fields.get("m_unit").and_then(serde_json::Value::as_i64) {
+                    *numbers.entry(n).or_insert(0) += 1;
+                }
+                if p.length_feet().is_none() {
+                    unresolved.insert(format!("{unit:?}"));
+                }
+            }
+            let mut now = BTreeMap::new();
+            for x in &a.assets {
+                self::lengths(&x.asset, &x.element_id.to_string(), &mut now);
+            }
+            if year == 2021 {
+                for (at, (number, feet)) in &old_lengths {
+                    let (Some(n), Some((None, new))) = (number, now.get(at)) else {
+                        continue;
+                    };
+                    let (n, new, feet): (i64, f64, f64) = (*n, *new, *feet);
+                    assert!((new - feet).abs() < 1e-9, "{project} {at}: {feet} {new}");
+                    *kept.entry(n).or_insert(0) += 1;
+                }
+            }
+            old_lengths = now;
+            let mut sizes = Sizes::new();
+            let mut textures = 0;
+            for m in &a.materials {
+                let Some(asset) = m.appearance_asset_id.and_then(|id| a.asset(id)) else {
+                    continue;
+                };
+                for t in asset.asset.textures() {
+                    textures += 1;
+                    if let Some(size) = t.size_feet {
+                        sizes.insert((m.name.clone(), t.slot, t.images), size);
+                    }
+                }
+            }
+            let sized = sizes.len();
+            let mut shared = 0;
+            if let Some((was, old)) = &before {
+                for (key, size) in &sizes {
+                    let Some(old) = old.get(key) else { continue };
+                    shared += 1;
+                    // across the change of unit record only: a later save may
+                    // hold a size somebody edited
+                    if *was < 2021 && year >= 2021 {
+                        compared += 1;
+                        assert!(
+                            close(Some(*old), *size),
+                            "{project} {was} to {year}, {key:?}: {old:?} {size:?}"
+                        );
+                    }
+                }
+            }
+            eprintln!(
+                "{project} {year}: {textures} textures, {sized} sized, {shared} also in the save \
+                 before, {lengths} lengths, unit numbers {numbers:?}, unresolved {unresolved:?}"
+            );
+            assert!(unresolved.is_empty(), "{project} {year}: {unresolved:?}");
+            before = Some((year, sizes));
+        }
+    }
+    if read == 0 {
+        eprintln!("skipping: no sample project under {}", dir.display());
+        return;
+    }
+    // the counts are asked for only where every project has both saves
+    let both = ["rac_basic", "rst_basic", "rac_advanced"]
+        .iter()
+        .all(|project| {
+            [2020, 2021].iter().all(|year| {
+                dir.join(format!("{year}/{project}_sample_project.rvt"))
+                    .exists()
+            })
+        });
+    assert!(!both || compared > 0, "no size compared across 2021");
+    let seen: Vec<i64> = kept.keys().copied().collect();
+    assert!(
+        !both || seen == [1, 2, 3, 6],
+        "unit numbers compared: {kept:?}"
+    );
+    eprintln!("lengths equal across 2021, by unit number: {kept:?}");
+    eprintln!("sizes compared across 2021: {compared}, unit numbers {numbers:?}");
 }

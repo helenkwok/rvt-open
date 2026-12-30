@@ -425,11 +425,8 @@ pub fn for_each_member(
                         limits.max_total_output_bytes
                     );
                     let skipped = skipped_member_event(stream_name, &skips.regions);
-                    return (
-                        index,
-                        hit.or(Some((INFLATE_MAX_STREAM_BYTES, message))),
-                        skipped,
-                    );
+                    note_limit(&mut hit, (INFLATE_MAX_STREAM_BYTES, message));
+                    return (index, hit, skipped);
                 }
                 skips.inflated(off, consumed);
                 let span = MemberSpan {
@@ -447,11 +444,11 @@ pub fn for_each_member(
             }
             Err(Stop::Limit(code, message)) => {
                 let hit_now = (code, format!("{stream_name}: {message}"));
+                note_limit(&mut hit, hit_now);
                 if code != INFLATE_MAX_MEMBER_BYTES {
                     let skipped = skipped_member_event(stream_name, &skips.regions);
-                    return (index, hit.or(Some(hit_now)), skipped);
+                    return (index, hit, skipped);
                 }
-                hit.get_or_insert(hit_now);
                 skips.capped(off);
             }
             Err(Stop::Corrupt(_)) => skips.failed(off),
@@ -465,6 +462,20 @@ pub fn for_each_member(
         skips.finish(data.len())
     };
     (index, hit, skipped_member_event(stream_name, &regions))
+}
+
+/// Record `hit` as the limit of a read. The first limit is kept, except that
+/// a limit which stops the read (a bomb, a lack of memory, the stream cap)
+/// replaces a member skipped earlier for the opt-in member cap: the read did
+/// not finish, and its reader must see why rather than take a shorter stream.
+fn note_limit(held: &mut Option<(&'static str, String)>, hit: (&'static str, String)) {
+    let replace = match held {
+        None => true,
+        Some((code, _)) => *code == INFLATE_MAX_MEMBER_BYTES && hit.0 != INFLATE_MAX_MEMBER_BYTES,
+    };
+    if replace {
+        *held = Some(hit);
+    }
 }
 
 /// Every gzip member of one stored stream, inflated and concatenated.
@@ -560,8 +571,10 @@ impl InflatedStream {
                     }
                 }
                 Err(Stop::Limit(code, message)) => {
-                    out.limit_hit
-                        .get_or_insert((code, format!("{stream_name}: {message}")));
+                    note_limit(
+                        &mut out.limit_hit,
+                        (code, format!("{stream_name}: {message}")),
+                    );
                     // A member over the opt-in size cap is skipped; a bomb or
                     // a lack of memory stops the stream.
                     if code != INFLATE_MAX_MEMBER_BYTES {
@@ -1411,7 +1424,7 @@ pub fn index_members(
                 index.len += out.len();
             }
             Err(Stop::Limit(code, message)) => {
-                index.limit_hit.get_or_insert((code, message));
+                note_limit(&mut index.limit_hit, (code, message));
                 if code != INFLATE_MAX_MEMBER_BYTES {
                     break;
                 }

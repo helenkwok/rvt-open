@@ -4,9 +4,9 @@
 //! Reads the native views records:
 //! every `DBView*` record, the `Viewer` each names, and every `Viewport`
 //! record. A placed viewport's sheet and view are the ids its record names;
-//! its `centre` is `m_offset + m_scale * crop centre`, the rule measured on
-//! one viewport against `Viewport.GetBoxCenter()`. See
-//! `docs/views.md` for what is and is not measured.
+//! its `center` is where the middle of its view's crop region lands on the
+//! sheet. `Viewport.GetBoxCenter()` in the Revit API also counts annotation
+//! past the crop region. See `docs/views.md` for what is and is not measured.
 //!
 //! It reads `rvt::research::views`, so it builds only with the
 //! `unstable-research` feature (`cargo install rvt-open --features

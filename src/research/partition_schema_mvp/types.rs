@@ -65,33 +65,51 @@ pub(super) fn attach_ifc_export_overrides(
                     _ => None,
                 })
                 .and_then(|id| parameters.get(&id));
-            // An entity the exporter does not apply leaves the element on its
-            // category's entity, but its predefined type still applies when it
-            // is an enumerator of that entity: Revit 2027.1 writes the ceiling
-            // naming `IfcSlab` as `IfcCovering` `USERDEFINED`, its type's value.
-            let entity = own
-                .effective_export_as(of_type)
-                .filter(|entity| export_parameters_apply(&element.class, entity));
-            if let Some(entity) = entity {
-                element
-                    .fields
-                    .push((IFC_EXPORT_AS_FIELD.into(), InstanceField::String(entity)));
-                element.fields.push((
-                    IFC_EXPORT_RELEASE_FIELD.into(),
-                    InstanceField::Integer {
-                        value: i64::from(revit_version),
-                        signed: false,
-                        size: 4,
-                    },
-                ));
-            }
-            if let Some(predefined) = own.effective_predefined_type(of_type) {
-                element.fields.push((
-                    IFC_PREDEFINED_TYPE_FIELD.into(),
-                    InstanceField::String(predefined),
-                ));
-            }
+            push_export_override(
+                element,
+                revit_version,
+                own.effective_export_as(of_type),
+                own.effective_predefined_type(of_type),
+            );
         }
+    }
+}
+
+/// Give `element` the class and the predefined type that its export parameters
+/// set, keeping what it already has.
+///
+/// An entity the exporter does not apply leaves the element on its category's
+/// entity, but its predefined type still applies when it is an enumerator of
+/// that entity: Revit 2027.1 writes the ceiling naming `IfcSlab` as
+/// `IfcCovering` `USERDEFINED`, its type's value.
+pub(super) fn push_export_override(
+    element: &mut DecodedElement,
+    revit_version: u32,
+    entity: Option<String>,
+    predefined: Option<String>,
+) {
+    let held = |element: &DecodedElement, field: &str| {
+        element.fields.iter().any(|(name, _)| name == field)
+    };
+    let entity = entity.filter(|entity| export_parameters_apply(&element.class, entity));
+    if let Some(entity) = entity.filter(|_| !held(element, IFC_EXPORT_AS_FIELD)) {
+        element
+            .fields
+            .push((IFC_EXPORT_AS_FIELD.into(), InstanceField::String(entity)));
+        element.fields.push((
+            IFC_EXPORT_RELEASE_FIELD.into(),
+            InstanceField::Integer {
+                value: i64::from(revit_version),
+                signed: false,
+                size: 4,
+            },
+        ));
+    }
+    if let Some(predefined) = predefined.filter(|_| !held(element, IFC_PREDEFINED_TYPE_FIELD)) {
+        element.fields.push((
+            IFC_PREDEFINED_TYPE_FIELD.into(),
+            InstanceField::String(predefined),
+        ));
     }
 }
 
@@ -292,8 +310,8 @@ pub(super) fn attach_system_type_names(
         Ok(records) => crate::elem_table::declared_ids(&records),
         Err(_) => return,
     };
-    let mut type_ids_by_category: BTreeMap<i64, BTreeSet<u32>> = BTreeMap::new();
-    let mut picks: Vec<(usize, u32)> = Vec::new();
+    let mut element_refs: Vec<(usize, Vec<u64>, i64)> = Vec::new();
+    let mut categories: BTreeSet<i64> = BTreeSet::new();
     let mut current = CurrentReferences::default();
     for (index, element) in elements.iter().enumerate() {
         let Some((mut references, category)) = record_references(rf, element) else {
@@ -305,12 +323,22 @@ pub(super) fn attach_system_type_names(
         {
             references = newest.to_vec();
         }
-        let type_ids = type_ids_by_category.entry(category).or_insert_with(|| {
-            let records =
-                ptr::scan_type_records(rf, revit_version, category, &declared).unwrap_or_default();
-            ptr::type_definition_ids(&records)
-        });
-        if let Some(type_id) = ptr::unique_type_reference(&references, type_ids) {
+        categories.insert(category);
+        element_refs.push((index, references, category));
+    }
+    let categories: Vec<i64> = categories.into_iter().collect();
+    let type_ids_by_category: BTreeMap<i64, BTreeSet<u32>> =
+        ptr::scan_type_records_multi(rf, revit_version, &categories, &declared)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(category, records)| (category, ptr::type_definition_ids(&records)))
+            .collect();
+    let mut picks: Vec<(usize, u32)> = Vec::new();
+    for (index, references, category) in element_refs {
+        if let Some(type_id) = type_ids_by_category
+            .get(&category)
+            .and_then(|type_ids| ptr::unique_type_reference(&references, type_ids))
+        {
             picks.push((index, type_id));
         }
     }

@@ -13,11 +13,15 @@
 //!
 //! [`read`] keeps every property and every field of the stored objects,
 //! names and kinds as saved, with values as JSON: nothing is dropped or
-//! translated. What it cannot read is listed in the `unread` field of [`Appearance`]
-//! (a record) or of the [`Asset`] or [`AssetProperty`] (an entry of one of its
-//! lists, at its saved position). The
-//! images a bitmap names are not in the file (they are paths into a material
-//! library); only a swatch is.
+//! translated. What it cannot read is listed in the `unread` field of
+//! [`Appearance`] (a record, or a partition over the file's stream limit) or
+//! of the [`Asset`] or [`AssetProperty`] (an entry of one of its lists, at its
+//! saved position). The images a bitmap names are not in the file (they are
+//! paths into a material library); only a swatch is.
+//!
+//! [`Asset::textures`] is a typed view over that record: each image connected
+//! to a property, with its size and offset in feet, its turn and whether it
+//! repeats. It reads the record and changes nothing in it.
 
 use crate::graph_value::Fv;
 use crate::native_parameters::ObjectGraph;
@@ -30,7 +34,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The values one record's graph may hold: 16 times the largest record seen
 /// (a Snowdon Towers asset of about 110,000 values, its swatch one value per
 /// byte). It bounds the decoder's work on any record, as the default budget
-/// of 100,000 does for every other reader.
+/// does for every other reader.
 const GRAPH_VALUES: usize = 2_000_000;
 
 /// The objects and values [`read`] visits for one record. A graph whose
@@ -44,6 +48,18 @@ const NODE_BUDGET: usize = 1_000_000;
 /// never recurses deeper than this.
 const MAX_DEPTH: usize = 64;
 
+/// The units a texture's length is saved in: the name in its unit
+/// `ForgeTypeId` (`autodesk.unit.unit:inches-1.0.1`, Revit 2021 on), the
+/// number `m_unit` holds before that, and the feet in one of them. No length
+/// in metres saved by number is known.
+const LENGTH_UNITS: [(&str, Option<i64>, f64); 5] = [
+    ("feet", Some(3), 1.0),
+    ("inches", Some(6), 1.0 / 12.0),
+    ("millimeters", Some(2), 1.0 / 304.8),
+    ("centimeters", Some(1), 1.0 / 30.48),
+    ("meters", None, 1.0 / 0.3048),
+];
+
 /// The appearance assets of a file and the materials that use them.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Appearance {
@@ -52,7 +68,12 @@ pub struct Appearance {
     /// Every appearance asset read, by element id.
     pub assets: Vec<AppearanceAsset>,
     /// Material and appearance asset records not read, or read only in part,
-    /// and why.
+    /// and why. After them, by number, each partition over the file's stream
+    /// limit ([`crate::reader::OpenLimits::max_stream_bytes`]). Its entry
+    /// stands for every record held only there, as neither their ids nor their
+    /// classes are known. Then, by element id, each material and appearance
+    /// asset known from a copy in a partition that was read, and left out
+    /// because its current record may be in one that was not.
     pub unread: Vec<UnreadAsset>,
 }
 
@@ -155,6 +176,27 @@ pub struct UnreadEntry {
     pub entry: Value,
 }
 
+/// An image on an asset: the bitmap or bump map connected to one of its
+/// properties, as [`Asset::textures`] reads it. A setting is `None` where the
+/// connected asset does not have it, or (a length) its unit is not one known.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Texture {
+    /// The property it is connected to (`generic_diffuse`,
+    /// `concrete_bump_map`, `surface_normal`, ...).
+    pub slot: String,
+    /// The image's file name or path as saved, or the several between which
+    /// Revit chooses, in saved order.
+    pub images: Vec<String>,
+    /// The width and height of one image on the surface, in feet.
+    pub size_feet: Option<[f64; 2]>,
+    /// The image's offset along U and V, in feet.
+    pub offset_feet: Option<[f64; 2]>,
+    /// Its rotation, in degrees.
+    pub turn_degrees: Option<f64>,
+    /// Whether it repeats along U and V.
+    pub repeats: Option<[bool; 2]>,
+}
+
 /// A swatch image saved with an appearance asset.
 #[derive(Debug, Clone, Serialize)]
 pub struct Swatch {
@@ -170,12 +212,14 @@ pub struct Swatch {
     pub fields: Map<String, Value>,
 }
 
-/// A material or appearance asset record not read, or read only in part.
+/// A material or appearance asset record not read, or read only in part, or a
+/// partition not read.
 #[derive(Debug, Clone, Serialize)]
 pub struct UnreadAsset {
-    /// The element id.
+    /// The element id; 0, which no element has, for a partition.
     pub element_id: u64,
-    /// The record's class.
+    /// The record's class, empty where it is not known; for a partition, its
+    /// stream name (`Partitions/12`).
     pub class: String,
     /// Why.
     pub reason: String,
@@ -199,6 +243,74 @@ impl Asset {
             stack.extend(p.children.iter().rev());
         }
         out
+    }
+
+    /// The images connected below this asset, at any depth, in saved order
+    /// (an image before those connected to its own asset). One with no image
+    /// name is left out: the slot is there and no image is set.
+    pub fn textures(&self) -> Vec<Texture> {
+        let mut out = Vec::new();
+        let mut stack: Vec<(Option<&str>, &Asset)> = vec![(None, self)];
+        while let Some((slot, asset)) = stack.pop() {
+            out.extend(slot.and_then(|slot| asset.texture(slot)));
+            let mut below = Vec::new();
+            let mut properties: Vec<&AssetProperty> = asset.properties.iter().rev().collect();
+            while let Some(p) = properties.pop() {
+                below.extend(p.connected.iter().map(|a| (Some(p.name.as_str()), a)));
+                properties.extend(p.children.iter().rev());
+            }
+            stack.extend(below.into_iter().rev());
+        }
+        out
+    }
+
+    /// This asset as the texture in `slot`, where it names an image.
+    fn texture(&self, slot: &str) -> Option<Texture> {
+        let images: Vec<String> = ["unifiedbitmap_Bitmap", "bumpmap_Bitmap"]
+            .iter()
+            .find_map(|name| self.property(name)?.value.as_str())?
+            .split('|')
+            .filter(|image| !image.is_empty())
+            .map(str::to_string)
+            .collect();
+        // Revit's name for a setting, then the one in assets carried over
+        // from old releases.
+        let setting = |name: &str| {
+            ["texture_", "unifiedbitmap_"]
+                .iter()
+                .find_map(|prefix| self.property(&format!("{prefix}{name}")))
+        };
+        let pair =
+            |u: &str, v: &str| Some([setting(u)?.length_feet()?, setting(v)?.length_feet()?]);
+        let flag = |name: &str| setting(name)?.value.as_bool();
+        (!images.is_empty()).then(|| Texture {
+            slot: slot.to_string(),
+            images,
+            size_feet: pair("RealWorldScaleX", "RealWorldScaleY"),
+            offset_feet: pair("RealWorldOffsetX", "RealWorldOffsetY"),
+            turn_degrees: setting("WAngle").and_then(|p| p.value.as_f64()),
+            repeats: flag("URepeat").zip(flag("VRepeat")).map(|(u, v)| [u, v]),
+        })
+    }
+}
+
+impl AssetProperty {
+    /// A length (`Distance`) in feet: its value by the unit saved with it,
+    /// `m_unitTypeId` from Revit 2021 and the number `m_unit` before. `None`
+    /// where it has no unit, or one not known.
+    pub fn length_feet(&self) -> Option<f64> {
+        let unit = match self.fields.get("m_unitTypeId") {
+            Some(id) => {
+                let id = id.get("m_typeId").unwrap_or(id).as_str()?;
+                let name = id.rsplit(':').next()?.split('-').next()?;
+                LENGTH_UNITS.iter().find(|(unit, ..)| *unit == name)
+            }
+            None => {
+                let number = self.fields.get("m_unit")?.as_i64()?;
+                LENGTH_UNITS.iter().find(|(_, n, _)| *n == Some(number))
+            }
+        };
+        Some(self.value.as_f64()? * unit?.2)
     }
 }
 
@@ -352,7 +464,7 @@ pub fn read(file: &mut RevitFile) -> anyhow::Result<Appearance> {
         ..Default::default()
     };
     let mut out = Appearance::default();
-    native_document::extract(file, &options, |r| {
+    let summary = native_document::extract(file, &options, |r| {
         let class = r.class_name.as_deref().unwrap_or("");
         match &r.graph {
             Some(g) => out.ingest(r.identity.element_id, class, g),
@@ -364,6 +476,20 @@ pub fn read(file: &mut RevitFile) -> anyhow::Result<Appearance> {
         }
         Ok(())
     })?;
+    for partition in &summary.unread_partitions {
+        out.unread(
+            0,
+            &format!("Partitions/{partition}"),
+            "partition not read: over the stream limit",
+        );
+    }
+    for &id in &summary.routed_to_unread_partitions {
+        out.unread(
+            id,
+            "",
+            "not read: its current record may be in a partition over the stream limit",
+        );
+    }
     Ok(out)
 }
 

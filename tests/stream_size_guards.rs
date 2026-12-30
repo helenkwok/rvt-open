@@ -39,7 +39,7 @@ fn member(len: usize, mut fill: impl FnMut(&mut [u8])) -> Vec<u8> {
 /// `payload` as Revit stores a `Partitions/*` stream: a checksum trailer
 /// after every full page, the last short page as is. `Partitions/*` names
 /// are stripped of those trailers before inflating, so unpaged bytes under
-fn paged(payload: &[u8]) -> Vec<u8> {
+pub(crate) fn paged(payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(payload.len() + payload.len() / DATA_LEN * GAP_LEN);
     let mut pages = payload.chunks_exact(DATA_LEN);
     for page in &mut pages {
