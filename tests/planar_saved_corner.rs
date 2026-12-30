@@ -3,7 +3,7 @@
 //! Checked on generated face graphs through the public graphics decode.
 
 use rvt::research::native_parameters::ObjectGraph;
-use rvt::research::native_saved_mesh::{GraphicsMeshes, graphics};
+use rvt::research::native_saved_mesh::{GraphicsMeshes, graphics, planar_corner_wanted};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -52,12 +52,13 @@ fn prism(sides: usize) -> Solid {
 }
 
 /// The face graph of `solid`. `moved` shifts, in the face's plane parameters, one face's
-/// stored copy of the edge end at vertex `corner`: `(face, other vertex of the edge)`.
+/// stored copy of the edge end at vertex `corner`: `(face, other vertex of the edge, how
+/// many times gap)`.
 /// `stations` interior points are stored on every edge.
 fn graph(
     solid: &Solid,
     corner: usize,
-    moved: &[(usize, usize)],
+    moved: &[(usize, usize, f64)],
     gap: f64,
     stations: usize,
 ) -> ObjectGraph {
@@ -123,8 +124,8 @@ fn graph(
                 let mut uv = [dot(sub(p, origin), x), dot(sub(p, origin), y)];
                 let other = if low == corner { high } else { low };
                 let at_corner = (t == 0. && low == corner) || (t == 1. && high == corner);
-                if at_corner && moved.contains(&(f, other)) {
-                    uv[0] += gap;
+                if at_corner && let Some(m) = moved.iter().find(|m| (m.0, m.1) == (f, other)) {
+                    uv[0] += m.2 * gap;
                 }
                 uv
             });
@@ -173,7 +174,7 @@ fn graph(
 }
 
 /// The face at vertex 0 that the gap is put in, and the ends of its two edges there.
-fn one_face_off(solid: &Solid) -> Vec<(usize, usize)> {
+fn one_face_off(solid: &Solid) -> Vec<(usize, usize, f64)> {
     let (f, ring) = solid
         .faces
         .iter()
@@ -182,7 +183,7 @@ fn one_face_off(solid: &Solid) -> Vec<(usize, usize)> {
         .expect("a face at vertex 0");
     let i = ring.iter().position(|&v| v == 0).expect("vertex 0");
     let n = ring.len();
-    vec![(f, ring[(i + 1) % n]), (f, ring[(i + n - 1) % n])]
+    vec![(f, ring[(i + 1) % n], 1.), (f, ring[(i + n - 1) % n], 1.)]
 }
 
 /// Triangle edges not met by one running the other way, vertices equal within 1e-9 ft.
@@ -201,7 +202,12 @@ fn open_edges(meshes: &GraphicsMeshes) -> usize {
     edges.values().filter(|balance| **balance != 0).count()
 }
 
-fn decode(solid: &Solid, moved: &[(usize, usize)], gap: f64, stations: usize) -> GraphicsMeshes {
+fn decode(
+    solid: &Solid,
+    moved: &[(usize, usize, f64)],
+    gap: f64,
+    stations: usize,
+) -> GraphicsMeshes {
     let meshes = graphics(&graph(solid, 0, moved, gap, stations));
     assert!(meshes.diagnostics.is_empty(), "{:?}", meshes.diagnostics);
     assert_eq!(meshes.primitives.len(), solid.faces.len());
@@ -245,6 +251,53 @@ fn a_corner_gap_of_at_most_0_03_mm_is_closed() {
 }
 
 #[test]
+fn two_ends_off_the_corner_in_opposite_directions_are_closed() {
+    // Each end is within 1e-4 ft of the corner, but they are 1.6e-4 ft apart.
+    for sides in [3, 4] {
+        let solid = prism(sides);
+        let mut moved = one_face_off(&solid);
+        for (first, second) in [(1., -1.), (-1., 1.)] {
+            (moved[0].2, moved[1].2) = (first, second);
+            let meshes = decode(&solid, &moved, 8e-5, 0);
+            assert_eq!(open_edges(&meshes), 0);
+            assert!(furthest_from_corners(&solid, &meshes) < 1e-9);
+        }
+    }
+}
+
+#[test]
+fn ends_near_each_other_but_one_too_far_from_the_corner_are_not_closed() {
+    // 1.82e-4 ft apart, with one end 1.4e-4 ft from the corner.
+    let solid = prism(4);
+    let mut moved = one_face_off(&solid);
+    for (first, second) in [(1., -0.3), (-0.3, 1.)] {
+        (moved[0].2, moved[1].2) = (first, second);
+        let meshes = decode(&solid, &moved, 1.4e-4, 0);
+        assert!(open_edges(&meshes) > 0, "shell was closed");
+    }
+}
+
+#[test]
+fn edges_are_looked_at_only_for_a_face_count_the_repair_takes() {
+    let solid = prism(4);
+    let mut open = decode(&solid, &one_face_off(&solid), 2e-4, 0).primitives;
+    let closed = decode(&solid, &[], 0., 0).primitives;
+    for faces in [4, 128] {
+        assert!(planar_corner_wanted(faces, &open), "{faces} faces");
+        assert!(!planar_corner_wanted(faces, &closed), "{faces} faces");
+    }
+    // A triangle on a vertex that is not there: looking at its edges would panic.
+    open[0].triangles.push([u32::MAX; 3]);
+    let looked = |faces| std::panic::catch_unwind(|| planar_corner_wanted(faces, &open));
+    for faces in [4, 128] {
+        assert!(looked(faces).is_err(), "{faces} faces: edges not looked at");
+    }
+    for faces in [0, 3, 129, 1_000_000] {
+        assert!(matches!(looked(faces), Ok(false)), "{faces} faces");
+    }
+}
+
+#[test]
 fn a_wider_gap_keeps_the_mesh_as_decoded() {
     let solid = prism(4);
     let meshes = decode(&solid, &one_face_off(&solid), 2e-4, 0);
@@ -272,7 +325,7 @@ fn a_corner_no_edge_records_on_both_sides_is_not_closed() {
                 .map(|v| (f, v))
         })
         .expect("a third edge at the corner");
-    moved.push((other_face, third));
+    moved.push((other_face, third, 1.));
     let meshes = decode(&solid, &moved, 5e-5, 0);
     assert_kept(&solid, &meshes, 5e-5);
 }

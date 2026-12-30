@@ -2666,6 +2666,12 @@ pub fn graphics_including_filtered<'a>(
 ) -> GraphicsMeshes {
     graphics_impl(g, resolver, detail_level, true, true, false)
 }
+/// Whether a solid that lists `faces` faces and decoded to `meshes` is tried for the repair
+/// of a corner its edges miss. Public for `tests/planar_saved_corner.rs` only.
+#[doc(hidden)]
+pub fn planar_corner_wanted(faces: usize, meshes: &[Primitive]) -> bool {
+    planar_corner::wanted(faces, meshes)
+}
 fn graphics_impl<'a>(
     g: &'a ObjectGraph,
     resolver: &dyn Fn(u64) -> Option<&'a ObjectGraph>,
@@ -2764,10 +2770,10 @@ fn graphics_from<'a>(
                 };
                 let prior_unbounded = out.unbounded_faces;
                 let prior_empty_trim = out.empty_trim_faces;
-                for ptr in obj.fields["m_pFaces"]
+                let faces = obj.fields["m_pFaces"]
                     .as_array()
-                    .context("geometry faces")?
-                {
+                    .context("geometry faces")?;
+                for ptr in faces {
                     let fi = index.resolve(oi, ptr)?.context("null geometry face")?;
                     match face_indexed(g, index, fi)? {
                         Some(m) => {
@@ -2801,8 +2807,7 @@ fn graphics_from<'a>(
                 // A plane face joins edge ends up to `PLANE_JOINT_FEET` apart, so a
                 // gap at a corner leaves the shell open rather than refused. The
                 // repair takes all of the carrier's faces together, or none.
-                if planar_corner::enabled()
-                    && !planar_corner::is_closed(&decoded)
+                if planar_corner_wanted(faces.len(), &decoded)
                     && let Ok(meshes) = planar_corner::repair(g, index, oi)
                 {
                     out.unbounded_faces = prior_unbounded;

@@ -21,7 +21,11 @@ const AGREEMENT_FT: f64 = 1e-7;
 const WITNESS_FT: f64 = 1e-9;
 /// How far a stored end may be from it: 0.03 mm.
 const GAP_FT: f64 = 1e-4;
-const MAX_FACES: usize = 128;
+/// How far apart two ends that meet at a corner may be: each may be [`GAP_FT`] from it.
+/// [`corner`] still holds each end to its own [`GAP_FT`].
+const JOINT_FT: f64 = 2. * GAP_FT;
+/// How many faces a carrier may list.
+const FACES: std::ops::RangeInclusive<usize> = 4..=128;
 const MAX_STATIONS: usize = 2048;
 
 fn dot(a: Xyz, b: Xyz) -> f64 {
@@ -140,15 +144,15 @@ fn oriented_ring(
     for &(edge, _) in &raw[1..] {
         let &(last, start) = ring.last()?;
         let end = xyz((last, 1 - start))?;
-        let near = point_distance(end, xyz((edge, 0))?) <= GAP_FT;
-        let far = point_distance(end, xyz((edge, 1))?) <= GAP_FT;
+        let near = point_distance(end, xyz((edge, 0))?) <= JOINT_FT;
+        let far = point_distance(end, xyz((edge, 1))?) <= JOINT_FT;
         if near == far {
             return None;
         }
         ring.push((edge, usize::from(far)));
     }
     let &(last, start) = ring.last()?;
-    (point_distance(xyz((last, 1 - start))?, xyz(first)?) <= GAP_FT).then_some(ring)
+    (point_distance(xyz((last, 1 - start))?, xyz(first)?) <= JOINT_FT).then_some(ring)
 }
 
 fn corner(
@@ -211,7 +215,7 @@ fn key(position: Xyz) -> [u64; 3] {
 
 /// Whether the repair runs: always, but in a research build
 /// `RVT_RESEARCH_PLANAR_CORNER=0` gives a measurement the bodies without it.
-pub(super) fn enabled() -> bool {
+fn enabled() -> bool {
     !cfg!(feature = "unstable-research")
         || std::env::var_os("RVT_RESEARCH_PLANAR_CORNER").is_none_or(|value| value != "0")
 }
@@ -220,7 +224,7 @@ pub(super) fn enabled() -> bool {
 const SAME_POINT_FT: f64 = AGREEMENT_FT;
 
 /// Whether every triangle edge of `meshes` is met by one running the other way.
-pub(super) fn is_closed(meshes: &[Primitive]) -> bool {
+fn is_closed(meshes: &[Primitive]) -> bool {
     let at = |p: Xyz| p.map(|v| (v / SAME_POINT_FT).round() as i64);
     let mut edges = BTreeMap::<_, i64>::new();
     for mesh in meshes {
@@ -235,6 +239,12 @@ pub(super) fn is_closed(meshes: &[Primitive]) -> bool {
     edges.values().all(|balance| *balance == 0)
 }
 
+/// Whether to try [`repair`] on a carrier that lists `faces` faces and decoded to `meshes`.
+/// The edges of `meshes` are looked at only for a face count the repair takes.
+pub(super) fn wanted(faces: usize, meshes: &[Primitive]) -> bool {
+    FACES.contains(&faces) && enabled() && !is_closed(meshes)
+}
+
 pub(super) fn repair(
     graph: &ObjectGraph,
     index: &PointerIndex<'_>,
@@ -243,10 +253,7 @@ pub(super) fn repair(
     let pointers = graph.objects[carrier].fields["m_pFaces"]
         .as_array()
         .context("face list")?;
-    ensure!(
-        (4..=MAX_FACES).contains(&pointers.len()),
-        "carrier face budget"
-    );
+    ensure!(FACES.contains(&pointers.len()), "carrier face budget");
     let mut planes = BTreeMap::new();
     let mut faces = Vec::new();
     let mut edges = BTreeMap::<usize, Edge>::new();
