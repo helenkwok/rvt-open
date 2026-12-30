@@ -18,6 +18,10 @@ pub struct SavedElement {
     pub meshes: GraphicsMeshes,
     pub render_materials: BTreeMap<usize, crate::native_saved_materials::RenderMaterial>,
     pub unresolved_material_primitives: Vec<usize>,
+    /// The element's sampled model lines, where its id was asked for
+    /// (`Export2DElements`); empty otherwise.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub plan_markings: Vec<crate::native_graphics_traversal::PlanMarking>,
 }
 #[derive(Debug, Serialize)]
 pub struct SavedScene {
@@ -71,6 +75,7 @@ pub fn extract_including_hidden(file: &mut RevitFile, options: &Options) -> Resu
         None,
         true,
         false,
+        None,
     )
 }
 /// [`extract_including_hidden`], also decoding the children of a filter whose
@@ -86,6 +91,7 @@ pub fn extract_including_filtered(file: &mut RevitFile, options: &Options) -> Re
         None,
         true,
         true,
+        None,
     )
 }
 pub fn extract_at_detail(
@@ -157,6 +163,29 @@ pub fn extract_framed_with_materials(
         materials,
         false,
         false,
+        None,
+    )
+}
+/// [`extract_framed_with_materials`], also sampling the model lines of the
+/// elements `plan_ids` names.
+pub(crate) fn extract_framed_with_plan_markings(
+    file: &mut RevitFile,
+    options: &Options,
+    detail_level: i64,
+    control: &WalkerControl,
+    materials: &crate::native_saved_materials::Resolver,
+    plan_ids: &BTreeSet<u64>,
+) -> Result<SavedScene> {
+    extract_impl(
+        file,
+        options,
+        detail_level,
+        control,
+        true,
+        Some(materials),
+        false,
+        false,
+        Some(plan_ids),
     )
 }
 #[allow(clippy::too_many_arguments)]
@@ -169,6 +198,7 @@ fn extract_impl(
     materials: Option<&crate::native_saved_materials::Resolver>,
     include_hidden: bool,
     include_filtered: bool,
+    plan_ids: Option<&BTreeSet<u64>>,
 ) -> Result<SavedScene> {
     ensure!(
         (1..=3).contains(&detail_level),
@@ -327,7 +357,18 @@ fn extract_impl(
                 None => unresolved_material_primitives.push(index),
             }
         }
+        let plan_markings = match &r.graph {
+            Some(g) if plan_ids.is_some_and(|ids| ids.contains(&id)) => {
+                crate::native_graphics_traversal::plan_markings(
+                    g,
+                    &|id| records.get(&id).and_then(|r| r.graph.as_ref()),
+                    detail_level,
+                )
+            }
+            _ => Vec::new(),
+        };
         Ok(SavedElement {
+            plan_markings,
             render_materials,
             unresolved_material_primitives,
             id,

@@ -380,5 +380,6 @@ pub fn build_ifc_model(inputs: &[ElementInput<'_>], options: BuilderOptions) -> 
         port_joins_left_out: Default::default(),
         container_ramps: Default::default(),
         ramp_flight_widths: Default::default(),
+        plan_footprints: Default::default(),
     }
 }

@@ -134,6 +134,13 @@ pub struct ExportOptions {
     /// Also keep a copy of the model as the exporter alone built it, before the later passes
     /// ([`ExportRun::base_model`]). Off by default.
     pub keep_base: bool,
+    /// Write 2D plan elements, as Revit's `Export2DElements` ("Export 2D plan
+    /// view elements") does: each element's model lines as an IFC `FootPrint`
+    /// representation beside its body (`rvt-ifc --export-2d-elements`). So far
+    /// only Site-category elements' lines are read, from their saved
+    /// graphics, so this needs the saved-graphics pass
+    /// ([`SavedMeshChoice::Off`] writes none). Off by default, as in Revit.
+    pub export_2d_elements: bool,
 }
 
 impl Default for ExportOptions {
@@ -151,11 +158,19 @@ impl Default for ExportOptions {
             element_provenance: false,
             export_decisions: false,
             keep_base: false,
+            export_2d_elements: false,
         }
     }
 }
 
 impl ExportOptions {
+    /// Whether 2D plan elements are written ([`Self::export_2d_elements`]).
+    #[must_use]
+    pub fn with_export_2d_elements(mut self, enabled: bool) -> Self {
+        self.export_2d_elements = enabled;
+        self
+    }
+
     /// Whether to keep the exporter's own model as [`ExportRun::base_model`].
     #[must_use]
     pub fn with_keep_base(mut self, keep_base: bool) -> Self {
@@ -719,6 +734,7 @@ fn run_export_steps(
         );
     opts.no_saved_meshes = options.saved_meshes == SavedMeshChoice::Off;
     opts.saved_mesh_limits = options.saved_mesh_limits;
+    opts.export_2d_elements = options.export_2d_elements && !placeholder;
     opts.saved_materials = !placeholder;
     opts.proxy_shapes = !placeholder;
     // Revit's own property sets are on in `rvt-ifc` by default; the switch

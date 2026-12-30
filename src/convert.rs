@@ -75,6 +75,10 @@ pub struct ConvertOptions {
     /// `--saved-mesh-graph-values`: the per-graph limit of the saved-graphics
     /// pass. A graph over it keeps its usual fallback.
     pub saved_mesh_limits: crate::ifc::saved_meshes::SavedMeshLimits,
+    /// `--export-2d-elements`: write Site elements' model lines as IFC
+    /// `FootPrint` representations, as Revit's `Export2DElements` does. They
+    /// are read by the saved-graphics pass.
+    pub export_2d_elements: bool,
 }
 
 impl Default for ConvertOptions {
@@ -99,6 +103,7 @@ impl Default for ConvertOptions {
             export_decisions: false,
             family_extrusions: false,
             saved_mesh_limits: crate::ifc::saved_meshes::SavedMeshLimits::default(),
+            export_2d_elements: false,
         }
     }
 }
@@ -452,11 +457,12 @@ pub fn refine_with_control(
         // The saved graphics only improve bodies: when they cannot be read,
         // the export goes ahead with the bodies it has, and says so.
         crate::control::stage("saved graphics");
-        match crate::ifc::saved_meshes::attach_scoped_with_limits_and_control(
+        match crate::ifc::saved_meshes::attach_for_export(
             rf,
             model,
             scope,
             opts.saved_mesh_limits,
+            opts.export_2d_elements,
             control,
         ) {
             Ok(report) => {

@@ -1459,6 +1459,53 @@ impl StepWriter<'_> {
         curve_id
     }
 
+    /// Emit an element's `FootPrint` representation: an `IfcGeometricSet` of
+    /// `IfcIndexedPolyCurve`s per colour, each with an `IfcStyledItem` naming
+    /// an `IfcCurveStyle` of that colour. `None` where there is no curve.
+    fn emit_plan_footprint(
+        &mut self,
+        geom_ctx: usize,
+        footprints: &[super::entities::PlanFootprint],
+    ) -> Option<usize> {
+        let mut sets = Vec::with_capacity(footprints.len());
+        for footprint in footprints {
+            if footprint.curves.is_empty() {
+                continue;
+            }
+            let items = footprint
+                .curves
+                .iter()
+                .map(|curve| {
+                    let id = self.emit_indexed_poly_curve(&curve.points, &curve.segments);
+                    format!("#{id}")
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            let set = self.id();
+            self.emit_entity(set, format!("IFCGEOMETRICSET(({items}))"));
+            let [r, g, b] = footprint.rgb.map(|c| f64::from(c) / 255.0);
+            let colour = self.id();
+            self.emit_entity(colour, format!("IFCCOLOURRGB($,{r:.6},{g:.6},{b:.6})"));
+            let curve_style = self.id();
+            self.emit_entity(curve_style, format!("IFCCURVESTYLE($,$,$,#{colour},$)"));
+            let styled = self.id();
+            self.emit_entity(styled, format!("IFCSTYLEDITEM(#{set},(#{curve_style}),$)"));
+            sets.push(format!("#{set}"));
+        }
+        if sets.is_empty() {
+            return None;
+        }
+        let rep = self.id();
+        self.emit_entity(
+            rep,
+            format!(
+                "IFCSHAPEREPRESENTATION(#{geom_ctx},'FootPrint','GeometricSet',({}))",
+                sets.join(",")
+            ),
+        );
+        Some(rep)
+    }
+
     /// Emit one `IFCCARTESIANPOINT` per vertex plus the
     /// `IFCPOLYLINE` that lists them, closing the ring by repeating
     /// the first point when the caller did not. Returns the polyline
@@ -3647,6 +3694,13 @@ impl StepWriter<'_> {
                 //   2. solid_shape              (IFC-18/19/20 solid)
                 //   3. extrusion                (IFC-16 extruded area)
                 //   4. none                     (Representation = $)
+                // `Export2DElements`: the element's `FootPrint`, beside its
+                // body in the same `IfcProductDefinitionShape`.
+                let footprint = model
+                    .plan_footprints
+                    .get(&entity_idx)
+                    .and_then(|footprints| self.emit_plan_footprint(geom_ctx, footprints))
+                    .map(|id| format!("#{id}"));
                 let shape_ref = if let Some(rm_idx) = representation_map_index {
                     representation_map_ids.get(*rm_idx).map(|rep_map_id| {
                         // Mapped item: the instance's own
@@ -3750,6 +3804,7 @@ impl StepWriter<'_> {
                             );
                             reps.push(format!("#{rep}"));
                         }
+                        reps.extend(footprint.clone());
                         let prod_shape_id = self.id();
                         self.emit_entity(
                             prod_shape_id,
@@ -3795,6 +3850,7 @@ impl StepWriter<'_> {
                         ),
                     );
                     reps.push(format!("#{rep_id}"));
+                    reps.extend(footprint.clone());
                     let prod_shape_id = self.id();
                     self.emit_entity(
                         prod_shape_id,
@@ -3913,6 +3969,7 @@ impl StepWriter<'_> {
                         ),
                     );
                     reps.push(format!("#{rep_id}"));
+                    reps.extend(footprint.clone());
                     let prod_shape_id = self.id();
                     self.emit_entity(
                         prod_shape_id,

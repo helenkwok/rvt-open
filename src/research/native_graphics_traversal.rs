@@ -48,6 +48,43 @@ pub struct GraphicsSelection {
     /// Observed converter-profile behavior, not universal Revit semantics.
     pub profile_observations: Vec<String>,
 }
+/// One sampled model line: the style it draws with (a `GStyleElem` ElementId)
+/// and its points in the frame the graphics walk was given.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PlanMarking {
+    pub style: i64,
+    pub points: Vec<[f64; 3]>,
+}
+/// The diagnostic of a walk that left a branch out at a limit.
+const RESOURCE_LIMIT: &str = "graphics traversal resource limit";
+/// The most graphics nodes one walk visits.
+const MAX_VISITS: usize = 100_000;
+/// The most curves [`plan_markings`] reads of one element.
+const PLAN_CURVES: usize = 4_096;
+/// Walks an element's saved graphics, lines-only branches included, and
+/// samples the tagged, visible `GLine` and `GArc` leaves. The points keep the
+/// frame of `graph`. An element with more than 4,096 curves, or too many
+/// or too deeply nested graphics nodes to walk, has none rather than some of them.
+pub fn plan_markings<'a>(
+    graph: &'a ObjectGraph,
+    resolver: &dyn Fn(u64) -> Option<&'a ObjectGraph>,
+    detail_level: i64,
+) -> Vec<PlanMarking> {
+    let mut walk = Walker::new(graph, resolver, detail_level);
+    walk.plan_lines = Some(Vec::new());
+    walk.start();
+    let read = walk.plan_lines.take().unwrap_or_default();
+    // A walk cut short has only some of the lines.
+    let cut_short = walk
+        .result
+        .diagnostics
+        .iter()
+        .any(|d| d.message == RESOURCE_LIMIT);
+    if cut_short || read.len() > PLAN_CURVES {
+        return Vec::new();
+    }
+    read
+}
 /// Select reachable Geometry/GPolyMesh carriers from object zero. Pointer edges
 /// are validated against their serialized source offset and token; token-only
 /// lookup is insufficient for deferred anonymous objects and backreferences.
@@ -102,29 +139,48 @@ pub(crate) fn select_graphics_impl<'a>(
     include_filtered: bool,
     keep_light_sources: bool,
 ) -> GraphicsSelection {
-    let mut walk = Walker {
-        graph,
-        edge_indexes: HashMap::from([(graph as *const ObjectGraph as usize, edge_index(graph))]),
-        resolver,
-        detail_level,
-        source_owner_id: None,
-        ancestry: Vec::new(),
-        result: GraphicsSelection::default(),
-        visits: 0,
-        include_hidden,
-        hidden_depth: 0,
-        include_filtered,
-        filtered_depth: 0,
-        keep_light_sources,
-    };
-    if !(1..=3).contains(&detail_level) {
-        walk.fail(0, "detail level must be1,2,or3");
-    } else if graph.objects.is_empty() {
-        walk.fail(0, "empty graphics graph");
-    } else {
-        walk.visit(0, IDENTITY, &mut Vec::new());
-    }
+    let mut walk = Walker::new(graph, resolver, detail_level);
+    walk.include_hidden = include_hidden;
+    walk.include_filtered = include_filtered;
+    walk.keep_light_sources = keep_light_sources;
+    walk.start();
     walk.result
+}
+impl<'a, 'r> Walker<'a, 'r> {
+    fn new(
+        graph: &'a ObjectGraph,
+        resolver: &'r dyn Fn(u64) -> Option<&'a ObjectGraph>,
+        detail_level: i64,
+    ) -> Self {
+        Walker {
+            graph,
+            edge_indexes: HashMap::from([(
+                graph as *const ObjectGraph as usize,
+                edge_index(graph),
+            )]),
+            resolver,
+            detail_level,
+            source_owner_id: None,
+            ancestry: Vec::new(),
+            result: GraphicsSelection::default(),
+            visits: 0,
+            include_hidden: false,
+            hidden_depth: 0,
+            include_filtered: false,
+            filtered_depth: 0,
+            keep_light_sources: false,
+            plan_lines: None,
+        }
+    }
+    fn start(&mut self) {
+        if !(1..=3).contains(&self.detail_level) {
+            self.fail(0, "detail level must be1,2,or3");
+        } else if self.graph.objects.is_empty() {
+            self.fail(0, "empty graphics graph");
+        } else {
+            self.visit(0, IDENTITY, &mut Vec::new());
+        }
+    }
 }
 type EdgeIndex = HashMap<(usize, usize, u64), Option<usize>>;
 fn edge_index(graph: &ObjectGraph) -> EdgeIndex {
@@ -192,6 +248,8 @@ struct Walker<'a, 'r> {
     include_filtered: bool,
     filtered_depth: usize,
     keep_light_sources: bool,
+    /// The model lines read so far; `None` when they are not wanted.
+    plan_lines: Option<Vec<PlanMarking>>,
 }
 impl Walker<'_, '_> {
     fn fail(&mut self, index: usize, message: &str) {
@@ -232,8 +290,8 @@ impl Walker<'_, '_> {
     }
     fn visit(&mut self, index: usize, matrix: GraphicsTransform, path: &mut Vec<usize>) {
         self.visits += 1;
-        if self.visits > 100_000 || path.len() >= 128 {
-            self.fail(index, "graphics traversal resource limit");
+        if self.visits > MAX_VISITS || path.len() >= 128 {
+            self.fail(index, RESOURCE_LIMIT);
             return;
         }
         if self.ancestry.contains(&(self.source_owner_id, index)) {
@@ -328,7 +386,11 @@ impl Walker<'_, '_> {
                     }
                     // Curves are deliberately outside this surface-only selector.
                     let mut walk = CurveWalk::default();
-                    if children.iter().all(|&i| self.only_curves(i, &mut walk)) {
+                    // Model lines sit in exactly such a branch: walk it when
+                    // they are being read.
+                    if self.plan_lines.is_none()
+                        && children.iter().all(|&i| self.only_curves(i, &mut walk))
+                    {
                         self.result.excluded_non_surface_branches += 1;
                         return Ok(());
                     }
@@ -508,10 +570,100 @@ impl Walker<'_, '_> {
             // not its body.
             "GLine" | "GArc" | "GEllipse" | "GCurve" | "GNurbSpline" | "GPolyLine"
             | "GPolyline" | "GPoint" | "GImposter" | "GBitmap" | "GBiFlipControl"
-            | "GFlipControl" => self.result.excluded_non_surface_branches += 1,
+            | "GFlipControl" => {
+                self.record_plan_curve(index, matrix);
+                self.result.excluded_non_surface_branches += 1;
+            }
             other => return Err(format!("unsupported reachable graphics class {other}")),
         }
         Ok(())
+    }
+    /// Samples a tagged, visible `GLine` or `GArc` leaf when
+    /// [`plan_markings`] asked for the lines.
+    fn record_plan_curve(&mut self, index: usize, matrix: GraphicsTransform) {
+        if self
+            .plan_lines
+            .as_ref()
+            .is_none_or(|read| read.len() > PLAN_CURVES)
+        {
+            return;
+        }
+        let obj = &self.graph.objects[index];
+        let class = obj.class_name.as_str();
+        if !matches!(class, "GLine" | "GArc") {
+            return;
+        }
+        let fields = &obj.fields;
+        let info = &fields["m_GInfo"];
+        let tagged = info["m_tag"].as_i64().is_some_and(|tag| tag >= 0)
+            && info["m_flags"]
+                .as_u64()
+                .is_some_and(|flags| flags & 0x200 != 0);
+        if !tagged {
+            return;
+        }
+        // On these leaves the GInfo category id is the style's ElementId.
+        let Ok(style) = crate::native_metadata::identifier(&info["m_categoryId"]) else {
+            return;
+        };
+        if style <= 0 {
+            return;
+        }
+        let mut points: Vec<[f64; 3]> = Vec::new();
+        if class == "GLine" {
+            let (Some(origin), Some(dir), Some(range)) = (
+                numbers::<3>(&fields["m_origin"]),
+                numbers::<3>(&fields["m_dirVec"]),
+                numbers::<2>(&fields["m_endParams"]),
+            ) else {
+                return;
+            };
+            for t in range {
+                let p = std::array::from_fn(|k| origin[k] + dir[k] * t);
+                points.push(apply(matrix, p));
+            }
+        } else {
+            let (Some(centre), Some(x), Some(y), Some(radius), Some(range)) = (
+                numbers::<3>(&fields["m_center"]),
+                numbers::<3>(&fields["m_xVec"]),
+                numbers::<3>(&fields["m_yVec"]),
+                fields["m_radius"].as_f64(),
+                numbers::<2>(&fields["m_endParams"]),
+            ) else {
+                return;
+            };
+            if !radius.is_finite()
+                || radius <= 0.0
+                || !range.iter().all(|a| a.is_finite() && a.abs() <= 1e3)
+            {
+                return;
+            }
+            // An empty range is a full turn.
+            let (start, end) = if (range[1] - range[0]).abs() < 1e-9 {
+                (range[0], range[0] + std::f64::consts::TAU)
+            } else {
+                (range[0], range[1])
+            };
+            if (end - start).abs() > std::f64::consts::TAU + 1e-6 {
+                return;
+            }
+            // 24 steps of four samples.
+            const SAMPLES: usize = 24 * 4;
+            for s in 0..=SAMPLES {
+                let a = start + (end - start) * s as f64 / SAMPLES as f64;
+                let p =
+                    std::array::from_fn(|k| centre[k] + radius * (a.cos() * x[k] + a.sin() * y[k]));
+                points.push(apply(matrix, p));
+            }
+        }
+        // Plan lines: every point on one height.
+        if points
+            .iter()
+            .all(|p| p.iter().all(|v| v.is_finite()) && (p[2] - points[0][2]).abs() < 1e-5)
+            && let Some(read) = &mut self.plan_lines
+        {
+            read.push(PlanMarking { style, points });
+        }
     }
     fn only_curves(&self, index: usize, walk: &mut CurveWalk) -> bool {
         walk.calls += 1;
@@ -572,6 +724,19 @@ pub(crate) fn graphics_visibility(flags: u64) -> u8 {
     } else {
         2
     }
+}
+/// Applies a row-major affine matrix to a point.
+fn apply(m: GraphicsTransform, p: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|r| m[r][0] * p[0] + m[r][1] * p[1] + m[r][2] * p[2] + m[r][3])
+}
+/// An array of exactly `N` numbers.
+fn numbers<const N: usize>(v: &Fv) -> Option<[f64; N]> {
+    let a = v.as_array().filter(|a| a.len() == N)?;
+    let mut out = [0.0; N];
+    for (slot, value) in out.iter_mut().zip(a) {
+        *slot = value.as_f64()?;
+    }
+    Some(out)
 }
 pub(crate) fn read_transform(v: &Fv) -> Result<GraphicsTransform, String> {
     let rows = v["m_3x3"]
