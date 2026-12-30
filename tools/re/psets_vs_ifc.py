@@ -47,7 +47,11 @@ on, so a member of the office the cache
 bucket does not hold is scored against it, and so are RE1 Architecture's
 (exporter 26.2), which the rule gives equal. The type objects' own values stay
 counted apart: rvt-open writes none on a member type, a later exporter's
-IsElementExternal returning null for an element type.
+IsElementExternal returning null for an element type. The same cache gives a
+window or a building element proxy false after the first one of its type. A type
+object's false is counted apart where one of its elements is external, and an
+element's where rvt-open writes true and the export itself shows the cache gave it
+(`hosted_cache_values`); any other element's false is scored.
 
 A key that more than one object of Revit's export holds (a wall it splits at its
 storeys keeps its ElementId as each piece's Tag, and two spaces with one Name share
@@ -266,6 +270,78 @@ def curtain_cache_values(f, out):
     }
 
 
+# The same cache on the elements that take their host's value.
+# The first one of a type in such an export has it, the type is then cached as
+# not external, and every later one of the type reads that.
+HOSTED_SETS = (
+    ("IfcWindow", "Pset_WindowCommon"),
+    ("IfcBuildingElementProxy", "Pset_BuildingElementProxyCommon"),
+)
+# `hosted_cache_values` of each file, by the path `properties` read.
+HOSTED_CACHE = {}
+
+
+def with_revit_sets(path):
+    """Revit's export of the same model with its own parameter sets, `<model>.revit-sets.ifc` beside
+    `path` (tools/ci/fetch-r2025-models.sh), or None."""
+    beside = os.path.splitext(path)[0] + ".revit-sets.ifc"
+    return beside if os.path.isfile(beside) else None
+
+
+def has_no_own_is_external(product):
+    """Whether the export shows that `product` has no IsExternal parameter of its own: it writes
+    Revit's parameter sets on it, which Identity Data is always one of, and none holds one."""
+    sets = {}
+    for rel in product.IsDefinedBy or ():
+        pset = rel.RelatingPropertyDefinition if rel.is_a("IfcRelDefinesByProperties") else None
+        if pset is not None and pset.is_a("IfcPropertySet") and not (pset.Name or "").startswith("Pset_"):
+            sets[pset.Name] = {(prop.Name or "").split(".")[-1] for prop in pset.HasProperties or ()}
+    return "Identity Data" in sets and not any("IsExternal" in names for names in sets.values())
+
+
+def hosted_cache_values(f, out, path):
+    """The (object key, set, property) triples of `out` that are the exporter's type cache's
+    IsExternal: false on a type's object while an element of the type is external, and on the
+    elements of that type whose false the export itself shows to be the cache's.
+
+    An element's false beside an external one of its type is not enough: a parameter named
+    IsExternal on the element comes before the cache and can say either. The element also has to
+    come after the type's first external one (Revit writes them in the order it exports them),
+    fill an opening of an element that is external in the same export, and have no such parameter,
+    which only Revit's own parameter sets show, in this export or in `with_revit_sets(path)`.
+    Without them its false is scored. So is a proxy's always: it fills no opening, and its host
+    is not in the export."""
+    external = {key for (key, _, prop), value in out.items() if prop == "IsExternal" and value and value[1] is True}
+    found = set()
+    beside = with_revit_sets(path)
+    exports = [f, ifcopenshell.open(beside)] if beside else [f]
+    no_parameter = {w.GlobalId for export in exports for w in export.by_type("IfcWindow") if has_no_own_is_external(w)}
+    for entity, pset in HOSTED_SETS:
+        of_type = collections.defaultdict(list)
+        for product in f.by_type(entity):
+            key = key_of(product)
+            kind = ifcopenshell.util.element.get_type(product)
+            tag = getattr(kind, "Tag", None) if kind is not None else None
+            if key and tag:
+                of_type[f"type:{tag}"].append((product.id(), key, product))
+        for kind, elements in of_type.items():
+            keys = {kind} | {key for _, key, _ in elements}
+            false = {key for key in keys if (out.get((key, pset, "IsExternal")) or (None, None))[1] is False}
+            first = min((step_id for step_id, key, _ in elements if key in external), default=None)
+            if first is None or kind not in false:
+                continue
+            found.add((kind, pset, "IsExternal"))
+            for step_id, key, product in elements:
+                hosts = {
+                    key_of(cut.RelatingBuildingElement)
+                    for fill in product.FillsVoids or ()
+                    for cut in fill.RelatingOpeningElement.VoidsElements or ()
+                }
+                if key in false and step_id > first and hosts & external and product.GlobalId in no_parameter:
+                    found.add((key, pset, "IsExternal"))
+    return found
+
+
 # What a project's own user-defined property set file places, out of
 # W7's scope: in an IFC4 Reference View export,
 # Revit's IFC exporter's certified list of the sets that view creates
@@ -414,6 +490,7 @@ def properties(path):
         return any(not same(values[0], v) for v in values[1:])
 
     PIECES_DISAGREE[path] = {triple for triple, by_owner in pieces.items() if disagree(by_owner)}
+    HOSTED_CACHE[path] = hosted_cache_values(f, out, path)
     return out, objects, entities, ifc2x3, curtain_cache_values(f, out), export_file_values(f, out, entities)
 
 
@@ -450,6 +527,7 @@ def main(argv):
     # and what these come to is printed beside them. Where they hold different
     # values no one object stands for the key, so those are counted apart
     repeated = REPEATED_KEYS.get(args[1], set())
+    hosted_cache = HOSTED_CACHE.get(args[1], set())
     on_repeated = [0, 0, 0]
     pieces_apart = collections.Counter()
     pieces_apart_keys = set()
@@ -479,6 +557,14 @@ def main(argv):
         if (key, pset, prop) in their_cache:
             cache_defects[(pset, prop, "types" if key.startswith("type:") else "curtain members")] += 1
             continue
+        if (key, pset, prop) in hosted_cache:
+            # An element's counts only where rvt-open writes the host's value, true: one it
+            # leaves out is missing, and one it has as false is equal.
+            on_type = key.startswith("type:")
+            mine = ours.get((key, pset, prop), "missing")
+            if (on_type and mine == "missing") or (not on_type and mine not in (None, "missing") and mine[1] is True):
+                cache_defects[(pset, prop, "types" if on_type else "elements after the first of a type")] += 1
+                continue
         if pset.startswith("quantities:"):
             as_quantities += 1
             continue

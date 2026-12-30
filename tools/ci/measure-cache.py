@@ -336,8 +336,10 @@ EXTRA_INPUTS = {
     # The export's diagnostics, beside the IFC (args[0]).
     "qtos_vs_ifc": lambda script, trees, files: [os.path.join(os.path.dirname(os.path.abspath(files[0])), "diagnostics.json")],
     "unfilled_openings_vs_ifc": lambda script, trees, files: declared_siblings(script, trees, files[1]),
-    # sibling_openings(args[1]): the Revit export's siblings.
-    "psets_vs_ifc": lambda script, trees, files: declared_siblings(script, trees, files[1]),
+    # sibling_openings(args[1]): the Revit export's siblings. with_revit_sets(args[1]): the model's
+    # export with Revit's own parameter sets.
+    "psets_vs_ifc": lambda script, trees, files: declared_siblings(script, trees, files[1])
+    + [os.path.splitext(files[1])[0] + ".revit-sets.ifc"],
 }
 
 
