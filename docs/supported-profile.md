@@ -79,6 +79,12 @@ older schema, so the reading is not yet measured on an affected file.
 
 ## Geometry on Revit 2024 and 2025 projects
 
+The BIM4LCA models this page cites are two buildings, one of housing and one
+of offices. Each is published as four models, in concrete and in timber, at
+building permit and as built, so a result on all eight is a result on two
+buildings; the terrain files are small site models published with them
+([reference models](reference-models.md#bim4lca-example-buildings-fetched-for-ci)).
+
 | Element | What you get | How close |
 |---|---|---|
 | Walls | a body from the wall's centreline and its type's thickness, drawn as its layers in the viewer and glTF, ending as its joins say, along its arc when curved, leaning on its exterior face when tapered, its top cut at the underside of the floor, footing or level roof (its record box exactly its layers, its outline read) its top join or a cut pair names, over the part of its plan the element covers (the wall drawn stepped where that is part) | faces exactly Revit's on 1,030 of Snowdon's 1,078 walls; both ends on 724; all 360 of Core Interior's; both ends on 516 of the BIM4LCA office's 607 as built and 439 of 589 at building permit, a corner of three or more walls read from the order the record joins them in, a layered corner of two walls and a corner a column cuts not yet; wall tops Revit's on 64 of the 65 the office cuts whole as built and 70 of 70 at building permit, and Revit's over the whole plan on 583 of 607 walls as built and 571 of 589 at building permit with the walls a floor covers in part stepped |

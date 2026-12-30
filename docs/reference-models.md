@@ -83,7 +83,10 @@ VTT's BIM4LCA project published Revit 2024 models of a housing and an office
 building, each in a timber and a concrete version, with Revit's own IFC
 export of each, under CC BY-SA 4.0
 ([BIM files to download](https://cris.vtt.fi/en/publications/bim-files-to-download/)).
-They hold what the reference models lack, and several fixes rest on them:
+Each version is there at building permit and as built, so the eight models
+are two buildings; four small terrain models, two for each building, come
+with them.
+The models hold what the reference models lack, and several fixes rest on them:
 a table of more than 65,535 records, a reference Level at a storey's
 elevation, columns cut by the slabs they join. The archive,
 `ARCH.zip`, is 1.58 GB, so CI's tier-two job reads only the seven files its
