@@ -48,10 +48,10 @@ bucket does not hold is scored against it, and so are RE1 Architecture's
 (exporter 26.2), which the rule gives equal. The type objects' own values stay
 counted apart: rvt-open writes none on a member type, a later exporter's
 IsElementExternal returning null for an element type. The same cache gives a
-window or a building element proxy false after the first one of its type. Where
-a type shows both, its object false and one of its elements external, its other
-elements' false is counted apart where rvt-open writes true, and the type
-object's is too.
+window or a building element proxy false after the first one of its type. A type
+object's false is counted apart where one of its elements is external, and an
+element's where rvt-open writes true and the export itself shows the cache gave it
+(`hosted_cache_values`); any other element's false is scored.
 
 A key that more than one object of Revit's export holds (a wall it splits at its
 storeys keeps its ElementId as each piece's Tag, and two spaces with one Name share
@@ -281,24 +281,54 @@ HOSTED_SETS = (
 HOSTED_CACHE = {}
 
 
+def shows_own_is_external(product):
+    """Whether the export shows an IsExternal parameter of `product` itself, in one of the sets of
+    Revit parameters it can write beside the standard ones."""
+    for rel in product.IsDefinedBy or ():
+        pset = rel.RelatingPropertyDefinition if rel.is_a("IfcRelDefinesByProperties") else None
+        if pset is None or not pset.is_a("IfcPropertySet") or (pset.Name or "").startswith("Pset_"):
+            continue
+        if any((prop.Name or "").split(".")[-1] == "IsExternal" for prop in pset.HasProperties or ()):
+            return True
+    return False
+
+
 def hosted_cache_values(f, out):
-    """The (object key, set, property) triples of `out` that can only be the
-    exporter's type cache's IsExternal: false on a window or proxy whose type's
-    object holds false too while another one of the type is external, and that
-    type object's own."""
+    """The (object key, set, property) triples of `out` that are the exporter's type cache's
+    IsExternal: false on a type's object while an element of the type is external, and on the
+    elements of that type whose false the export itself shows to be the cache's.
+
+    An element's false beside an external one of its type is not enough: a parameter named
+    IsExternal on the element comes before the cache and can say either. The element also has to
+    come after the type's first external one (Revit writes them in the order it exports them),
+    fill an opening of an element that is external in the same export, and show no such parameter;
+    an export without Revit's own parameter sets cannot show one. A proxy fills no opening and
+    its host is not in the export, so its false is always scored."""
+    external = {key for (key, _, prop), value in out.items() if prop == "IsExternal" and value[1] is True}
     found = set()
     for entity, pset in HOSTED_SETS:
-        of_type = collections.defaultdict(set)
+        of_type = collections.defaultdict(list)
         for product in f.by_type(entity):
             key = key_of(product)
             kind = ifcopenshell.util.element.get_type(product)
             tag = getattr(kind, "Tag", None) if kind is not None else None
             if key and tag:
-                of_type[f"type:{tag}"].add(key)
-        for kind, keys in of_type.items():
-            external = {key: (out.get((key, pset, "IsExternal")) or (None, None))[1] for key in keys | {kind}}
-            if external[kind] is False and True in external.values():
-                found |= {(key, pset, "IsExternal") for key, value in external.items() if value is False}
+                of_type[f"type:{tag}"].append((product.id(), key, product))
+        for kind, elements in of_type.items():
+            keys = {kind} | {key for _, key, _ in elements}
+            false = {key for key in keys if (out.get((key, pset, "IsExternal")) or (None, None))[1] is False}
+            first = min((step_id for step_id, key, _ in elements if key in external), default=None)
+            if first is None or kind not in false:
+                continue
+            found.add((kind, pset, "IsExternal"))
+            for step_id, key, product in elements:
+                hosts = {
+                    key_of(cut.RelatingBuildingElement)
+                    for fill in product.FillsVoids or ()
+                    for cut in fill.RelatingOpeningElement.VoidsElements or ()
+                }
+                if key in false and step_id > first and hosts & external and not shows_own_is_external(product):
+                    found.add((key, pset, "IsExternal"))
     return found
 
 
