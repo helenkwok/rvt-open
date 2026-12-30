@@ -52,6 +52,12 @@ element's saved parameters, named where the file defines them, and
 sets. IFC4 base quantities are written by default; `--no-base-quantities`
 leaves them out.
 
+On Revit 2024 and later an element that stores its own GlobalId, which Revit's
+exporter can write back into the element, is written with it, as Revit's export
+does, unless an element of a lower ElementId has it (copies of an element keep
+the value). Before Revit 2024 the stored value is not read, and every
+element has the GlobalId Revit derives from its ElementId.
+
 `rvt-info` lists a family's types and their parameter values from the family's
 own records (`family_type_records`), beside the text Revit wrote in `PartAtom`
 at save. On 14 public family files (Revit 2016 to

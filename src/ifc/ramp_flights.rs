@@ -56,6 +56,11 @@ const BODY_PROPERTIES: [&str; 2] = ["BodySource", "ProfileResolved"];
 /// The hash key of a ramp's first flight, as Revit's exporter makes it.
 const FLIGHT_KEY: &str = "Sub-element:Flight:0Run:0";
 
+/// The GlobalId of the first flight of the ramp whose own is `ramp`.
+pub(crate) fn flight_global_id(ramp: &str) -> String {
+    crate::revit_global_ids::hashed_global_id(&format!("{ramp}{FLIGHT_KEY}"))
+}
+
 /// Give each of `model.container_ramps` that has a body and a Revit GlobalId
 /// one `IfcRampFlight` that takes its body and materials, placed where the ramp
 /// is, and make it the ramp's first part.
@@ -143,10 +148,10 @@ pub(crate) fn attach(model: &mut IfcModel) -> Report {
             model.display_bodies.insert(flight_index, display);
         }
         take_type_material(model, ramp, flight_index);
-        model.global_ids.elements.insert(
-            flight_index,
-            crate::revit_global_ids::hashed_global_id(&format!("{ramp_global_id}{FLIGHT_KEY}")),
-        );
+        model
+            .global_ids
+            .elements
+            .insert(flight_index, flight_global_id(&ramp_global_id));
         let aggregate = model.entities.iter_mut().find_map(|entity| match entity {
             IfcEntity::Aggregate { whole, parts } if *whole == ramp => Some(parts),
             _ => None,

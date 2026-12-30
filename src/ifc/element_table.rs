@@ -325,6 +325,8 @@ pub fn element_rows(model: &IfcModel, quantities: &[ElementQuantities]) -> Vec<E
     // wall opening), once, as its first opening: it has no body of its own.
     let mut listed: std::collections::BTreeSet<u32> =
         rows.iter().filter_map(|row| row.element_id).collect();
+    let cutters = super::step_writer::global_ids_by_tag(model, &global_ids);
+    let elements = global_ids.iter().flatten().map(String::as_str).collect();
     for entity in &model.entities {
         let (tag, name) = match entity {
             IfcEntity::VoidOpening { tag, name, .. }
@@ -340,7 +342,8 @@ pub fn element_rows(model: &IfcModel, quantities: &[ElementQuantities]) -> Vec<E
         else {
             continue;
         };
-        let Some(global_id) = super::step_writer::opening_global_id(model, &global_ids, entity)
+        let Some(global_id) =
+            super::step_writer::opening_global_id(model, &global_ids, &elements, &cutters, entity)
         else {
             continue;
         };
@@ -371,7 +374,7 @@ pub fn element_rows(model: &IfcModel, quantities: &[ElementQuantities]) -> Vec<E
     }
     // Each grid line, as a row of the `IfcGrid` that holds it.
     if super::grids::axes(model).is_some() && !model.building_storeys.is_empty() {
-        let global_id = super::step_writer::grid_global_id(model);
+        let global_id = super::step_writer::grid_global_id(model, &elements);
         let storey = model.building_storeys.first();
         let category = crate::builtin_parameters::category_name_and_parent(super::grids::OST_GRIDS)
             .map(|(name, _)| name.to_string());
