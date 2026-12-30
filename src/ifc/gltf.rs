@@ -770,7 +770,8 @@ fn mesh_hash(mesh: &body_geometry::Mesh) -> u64 {
 }
 
 /// What the mesh's name ends with where a body is drawn whole because cutting
-/// its openings out would take more work than one body may. A file built to make
+/// its openings out is past a limit: the work one body or the whole model may
+/// take, the openings one body may have, or the points of one outline. A file built to make
 /// a reader work without end has such a body, and the GLB says so rather than
 /// leave the openings out quietly.
 pub const OPENINGS_NOT_CUT: &str = " (openings not cut: past the work limit)";
@@ -809,7 +810,7 @@ pub fn build_gltf_with(model: &IfcModel, opts: &GltfOptions) -> (GltfDocument, V
 }
 
 /// [`build_gltf_with`], and how many elements are drawn whole because cutting
-/// their openings out would take more work than one body may
+/// their openings out is past a limit
 /// ([`OPENINGS_NOT_CUT`]).
 pub fn build_gltf_reporting(
     model: &IfcModel,

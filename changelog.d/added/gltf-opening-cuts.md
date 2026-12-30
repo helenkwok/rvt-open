@@ -15,6 +15,8 @@
   shared meshes and the scene with rooms are kept, and the seams between
   cut pieces are not drawn as edges. The work is bounded, since a hostile
   file sets how many openings there are: a body past a limit twelve times
-  the most any measured body takes is drawn whole, its mesh's name says so,
+  the most any measured body takes, one with an outline too long to
+  triangulate, or one reached after the model's shared budget is spent, is
+  drawn whole, its mesh's name says so,
   and `rvt-gltf` warns. OBJ and 3D PDF, made from the same meshes, are cut
   the same way; the IFC4, IFCX, USD and `.frag` files do not change.

@@ -344,7 +344,7 @@ fn run(cli: &Cli) -> Result<(), Failure> {
         drop(model);
         if not_cut > 0 {
             eprintln!(
-                "rvt-gltf: warning: {not_cut} element(s) drawn whole: cutting their openings out would take more work than one body may"
+                "rvt-gltf: warning: {not_cut} element(s) drawn whole: cutting their openings out is past a work or outline limit"
             );
         }
         if opts.meshopt {

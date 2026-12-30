@@ -942,8 +942,9 @@ pub(crate) enum Openings {
         /// What preparing them leaves of the host's [`MAX_BODY_STEPS`].
         left: u64,
     },
-    /// More than [`MAX_BODY_OPENINGS`], or preparing them takes more than the
-    /// steps there are.
+    /// More than [`MAX_BODY_OPENINGS`], an outline with more points than are
+    /// triangulated ([`MAX_TRIANGULATED_POINTS`]), or preparing them takes
+    /// more than the steps there are.
     Stopped,
 }
 
@@ -1084,7 +1085,10 @@ pub(crate) fn openings_by_host(model: &IfcModel) -> (BTreeMap<usize, Openings>, 
                 prism
             };
             let Some(prism) = prism else {
-                return Some(true);
+                // An outline past the triangulation cap is refused, not
+                // empty: the host is drawn whole and counted. A hole is
+                // bridged to the outline by two more points.
+                return Some(points + 2 * sketch.holes.len() <= MAX_TRIANGULATED_POINTS);
             };
             for known in prisms.iter() {
                 if known.same_as(&prism, &steps)? {

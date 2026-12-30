@@ -144,3 +144,25 @@ fn a_slab_whose_openings_are_too_much_to_prepare_is_drawn_whole() {
     assert!(triangles(&doc, 1) > BOX, "the other slab is still cut");
     assert_eq!(not_cut, 1, "preparing them counts");
 }
+
+/// An outline of 2,049 points is past what is triangulated.
+#[test]
+fn a_slab_with_an_outline_too_long_to_triangulate_is_drawn_whole() {
+    let outline = (0..2049)
+        .map(|k| {
+            let turn = std::f64::consts::TAU * f64::from(k) / 2049.0;
+            (100.0 * turn.cos(), 100.0 * turn.sin())
+        })
+        .collect();
+    let hole = IfcEntity::VoidOpening {
+        host: 0,
+        tag: String::new(),
+        name: String::new(),
+        outline_feet: outline,
+        depth_feet: 1.0,
+    };
+    let (doc, _, not_cut) = build_gltf_reporting(&model(vec![hole]), &GltfOptions::default());
+    assert_eq!(triangles(&doc, 0), BOX);
+    assert!(triangles(&doc, 1) > BOX, "the other slab is still cut");
+    assert_eq!(not_cut, 1, "and the GLB says which");
+}
