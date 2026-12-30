@@ -234,10 +234,12 @@ pub(super) fn attach_levels_32(
     {
         return;
     }
-    // The graphs of walls and of the elements whose base names no Level.
+    // The graphs of walls, curtain walls among them (they have that class by
+    // now), and of the elements whose base names no Level.
     let graphed = ids(
         &|element| {
             element.class == "Wall"
+                || element.class == CURTAIN_WALL_CLASS
                 || element.id.is_some_and(|id| match bases.get(&id) {
                     Some(Some(raw)) => *raw <= 0,
                     // Copies that disagree, or a base that was not read, may name a
