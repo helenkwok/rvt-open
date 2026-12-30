@@ -3242,13 +3242,7 @@ pub fn attach_display_bodies_for(
             continue;
         };
         // Already drawn from its saved graphics.
-        let saved = property_set.as_ref().is_some_and(|set| {
-            set.properties.iter().any(|p| {
-                p.name == "BodySource"
-                    && matches!(&p.value, PropertyValue::Text(t) if t == SAVED_MESH_BODY_SOURCE)
-            })
-        });
-        if saved {
+        if property_set.as_ref().is_some_and(body_is_saved_mesh) {
             continue;
         }
         let Ok(id) = tag.parse::<u64>() else {
@@ -3316,6 +3310,14 @@ pub fn attach_display_bodies_for(
     }
     report.missing = report.hosts - seen.len().min(report.hosts);
     Ok(report)
+}
+
+/// Whether `set` says its element's body is the mesh Revit saved for it.
+pub(crate) fn body_is_saved_mesh(set: &PropertySet) -> bool {
+    set.properties.iter().any(|p| {
+        p.name == "BodySource"
+            && matches!(&p.value, PropertyValue::Text(t) if t == SAVED_MESH_BODY_SOURCE)
+    })
 }
 
 /// Whether part of an element's saved graphics did not decode (a
