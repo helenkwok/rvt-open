@@ -376,6 +376,11 @@ fn a_wall_cut_opening_goes_by_the_global_id_its_cutter_is_written_with() {
         let row = rvt::ifc::element_table::element_rows(&model, &[])
             .into_iter()
             .find(|row| row.ifc_class == "IfcOpeningElement");
+        // An exported cutter is listed as itself.
+        let exported = model.entities.iter().any(
+            |entity| matches!(entity, IfcEntity::BuildingElement { type_guid: Some(tag), .. } if tag == "20"),
+        );
+        assert_eq!(row.is_none(), exported);
         if let Some(row) = row {
             assert_eq!(row.global_id.as_deref(), Some(id.as_str()));
         }
@@ -555,6 +560,20 @@ fn a_roofs_global_id_whose_slab_would_have_anothers_is_not_used() {
     }
 }
 
+/// A door type, of ElementId 30.
+fn door_type() -> rvt::file_types::FileType {
+    rvt::file_types::FileType {
+        id: 30,
+        class_name: "FamilySymbol".into(),
+        family_symbol: true,
+        builtin_category: -2_000_023,
+        name: Some("T".into()),
+        family_id: None,
+        family_name: Some("F".into()),
+        parameters: BTreeMap::new(),
+    }
+}
+
 /// Walls store the GlobalId a type would be given and the one it would be given
 /// in its place: it has a third, for a room's type, a type of placed elements
 /// and a type none is placed of.
@@ -589,20 +608,10 @@ fn a_type_has_a_global_id_no_element_stores() {
         "IFCDOOR",
         vec![property("FamilyName", "F"), property("TypeName", "T")],
     );
-    let file_type = rvt::file_types::FileType {
-        id: 30,
-        class_name: "FamilySymbol".into(),
-        family_symbol: true,
-        builtin_category: -2_000_023,
-        name: Some("T".into()),
-        family_id: None,
-        family_name: Some("F".into()),
-        parameters: BTreeMap::new(),
-    };
     for (entity, placed, file_types) in [
         ("IFCSPACETYPE", Some(room), vec![]),
         ("IFCDOORTYPE", Some(door), vec![]),
-        ("IFCDOORTYPE", None, vec![file_type]),
+        ("IFCDOORTYPE", None, vec![door_type()]),
     ] {
         // Each wall stores the GlobalId the type was written with before it.
         let mut stored: Vec<(u32, String)> = Vec::new();
@@ -793,4 +802,57 @@ fn a_derived_element_global_id_is_one_no_element_stores() {
         assert!(stored.iter().all(|(_, g)| *g != written));
         stored.push((wall, written));
     }
+}
+
+/// The GlobalId an opening gets in place of its own is not one a storey or a
+/// type has.
+#[test]
+fn an_openings_other_global_id_is_not_a_storeys_or_a_types() {
+    let written = |stored: &[&str], storey: Option<&str>, own_type: Option<&str>| {
+        let mut model = furnished(stored);
+        model.file_types = vec![door_type()];
+        let ids = &mut model.global_ids;
+        ids.storeys.extend(storey.map(|id| (0, id.to_string())));
+        ids.types.extend(own_type.map(|id| (30, id.to_string())));
+        assert_one_global_id_each(&model);
+        for (entity, id) in [("IFCBUILDINGSTOREY", storey), ("IFCDOORTYPE", own_type)] {
+            assert!(id.is_none_or(|id| written_as(&model, entity) == id));
+        }
+        written_as(&model, "IFCOPENINGELEMENT")
+    };
+    let first = written(&[], None, None);
+    let second = written(&[&first], None, None);
+    assert_ne!(written(&[&first], Some(&second), None), second);
+    assert_ne!(written(&[&first], None, Some(&second)), second);
+}
+
+/// A roof does not keep a stored GlobalId whose slab would have the one derived
+/// for another element, and of two pieces given one GlobalId one has another.
+#[test]
+fn a_roofs_slab_does_not_share_another_elements_global_id() {
+    let roof = |id| [element("IFCROOF", id), element("IFCSLAB", id)];
+    let slabs = |whole: usize| IfcEntity::Aggregate {
+        whole,
+        parts: vec![whole + 1],
+    };
+    let own = ids::sub_element_global_id(&made("derived 10"), 2).unwrap();
+    for wall_first in [true, false] {
+        let mut entities = Vec::from(roof(20));
+        entities.push(slabs(0));
+        entities.insert(if wall_first { 0 } else { 3 }, element("IFCWALL", 10));
+        if wall_first {
+            entities[3] = slabs(1);
+        }
+        let model = model_of(entities, RevitGlobalIds::default(), &[(20, &own)]);
+        let given = &model.global_ids.elements;
+        let (wall, roof) = if wall_first { (0, 1) } else { (3, 0) };
+        assert_eq!(given[&wall], made("derived 10"));
+        assert_eq!(given[&roof], made("derived 20"));
+        assert_one_global_id_each(&model);
+    }
+    // Two pieces of the model given one GlobalId.
+    let mut model = model_of(Vec::from(roof(20)), RevitGlobalIds::default(), &[]);
+    let shared = model.global_ids.elements[&0].clone();
+    model.global_ids.elements.insert(1, shared);
+    assert_one_global_id_each(&model);
 }

@@ -3774,8 +3774,9 @@ pub fn give_element_global_ids(
         }
     };
     // What has a GlobalId before any part does: a stored one whose part would
-    // have one of these is not used.
-    let owners = reserved.clone();
+    // have one of these, or the one derived for an element, is not used.
+    let mut owners = reserved.clone();
+    owners.extend(first.keys().filter_map(|id| derived.get(id).cloned()));
     for (id, index) in &first {
         for own in [stored.get(id), derived.get(id)].into_iter().flatten() {
             reserved.extend(parts_of(index, own));

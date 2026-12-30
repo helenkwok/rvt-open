@@ -6330,7 +6330,8 @@ fn claim_global_id(
 }
 
 /// `id`, or, where one of `elements`, the GlobalIds the building elements are
-/// written with, is the same, one generated from it that none of them is.
+/// written with, is the same, one generated from it that neither they nor the
+/// spatial elements or the types have.
 pub(super) fn apart_from_elements(
     model: &IfcModel,
     elements: &HashSet<&str>,
@@ -6339,7 +6340,10 @@ pub(super) fn apart_from_elements(
     if !elements.contains(id.as_str()) {
         return id;
     }
-    let mut used = elements.iter().map(|id| id.to_string()).collect();
+    let mut used = spatial_global_ids(model);
+    used.extend(elements.iter().map(|id| id.to_string()));
+    let types = type_object_plan(model, &building_element_global_ids(model));
+    used.extend(types.into_iter().map(|plan| plan.global_id));
     claim_global_id(model, &mut used, &["apart-from-elements", &id])
 }
 
@@ -7000,20 +7004,26 @@ pub(super) fn storey_global_ids(model: &IfcModel) -> Vec<String> {
         .collect()
 }
 
+/// The GlobalIds the project, the site, the building and the storeys have.
+fn spatial_global_ids(model: &IfcModel) -> std::collections::BTreeSet<String> {
+    ["project", "site", "building"]
+        .map(|kind| project_level_global_id(model, kind))
+        .into_iter()
+        .chain(storey_global_ids(model))
+        .collect()
+}
+
 /// Each building element's GlobalId, by index into `model.entities`:
 /// Revit's own where the file yields it, otherwise derived from the
 /// element's Tag and which of the entities sharing it this is. So too where
 /// Revit's is one the project, the site, the building or a storey is written
-/// with. A derived one is one no other element has. Shared by the STEP and IFCX
-/// writers so both name an element alike.
+/// with, or an entity before it has. A derived one is one no other element has.
+/// Shared by the STEP and IFCX writers so both name an element alike.
 pub(super) fn building_element_global_ids(model: &IfcModel) -> Vec<Option<String>> {
     let mut element_gids: Vec<Option<String>> = vec![None; model.entities.len()];
     let mut element_counts: HashMap<(&str, &str, &str), usize> = HashMap::new();
-    let spatial: std::collections::BTreeSet<String> = ["project", "site", "building"]
-        .map(|kind| project_level_global_id(model, kind))
-        .into_iter()
-        .chain(storey_global_ids(model))
-        .collect();
+    let spatial = spatial_global_ids(model);
+    let mut given: HashSet<&str> = HashSet::new();
     // An element may store the one another's would be derived as.
     let mut used = spatial.clone();
     used.extend(model.global_ids.elements.values().cloned());
@@ -7036,7 +7046,7 @@ pub(super) fn building_element_global_ids(model: &IfcModel) -> Vec<Option<String
             .global_ids
             .elements
             .get(&entity_idx)
-            .filter(|own| !spatial.contains(*own))
+            .filter(|own| !spatial.contains(*own) && given.insert(own.as_str()))
             .cloned()
             .unwrap_or_else(|| {
                 let key = [key.0, key.1, key.2, &occurrence.to_string()];
