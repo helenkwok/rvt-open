@@ -956,6 +956,24 @@ struct Sketch {
     sweep: [f64; 3],
 }
 
+impl Sketch {
+    /// Whether the outline encloses an area and is swept out of its plane.
+    fn has_volume(&self) -> bool {
+        let n = self.outline.len();
+        let area: f64 = (0..n)
+            .map(|i| {
+                let (a, b) = (self.outline[i], self.outline[(i + 1) % n]);
+                a.0 * b.1 - b.0 * a.1
+            })
+            .sum::<f64>()
+            / 2.0;
+        let depth = dot(cross(self.frame.u, self.frame.v), self.sweep);
+        self.sweep.iter().all(|v| v.is_finite())
+            && area.abs() > SLIVER_SQUARE_FEET
+            && depth.abs() > ON_PLANE_FEET
+    }
+}
+
 /// The element the opening `entity` voids.
 fn voided(entity: &IfcEntity) -> Option<usize> {
     match entity {
@@ -1087,8 +1105,12 @@ pub(crate) fn openings_by_host(model: &IfcModel) -> (BTreeMap<usize, Openings>, 
             let Some(prism) = prism else {
                 // An outline past the triangulation cap is refused, not
                 // empty: the host is drawn whole and counted. A hole is
-                // bridged to the outline by two more points.
-                return Some(points + 2 * sketch.holes.len() <= MAX_TRIANGULATED_POINTS);
+                // bridged to the outline by two more points. One with no
+                // volume takes nothing, however long.
+                return Some(
+                    points + 2 * sketch.holes.len() <= MAX_TRIANGULATED_POINTS
+                        || !sketch.has_volume(),
+                );
             };
             for known in prisms.iter() {
                 if known.same_as(&prism, &steps)? {

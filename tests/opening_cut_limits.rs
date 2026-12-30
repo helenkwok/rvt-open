@@ -166,3 +166,29 @@ fn a_slab_with_an_outline_too_long_to_triangulate_is_drawn_whole() {
     assert!(triangles(&doc, 1) > BOX, "the other slab is still cut");
     assert_eq!(not_cut, 1, "and the GLB says which");
 }
+
+/// However long its outline, an opening with no volume takes nothing: one
+/// with no depth, and one whose points all lie on a line.
+#[test]
+fn a_long_outline_with_no_volume_is_skipped() {
+    let long = |depth_feet: f64, width: f64| IfcEntity::VoidOpening {
+        host: 0,
+        tag: String::new(),
+        name: String::new(),
+        outline_feet: (0..2049)
+            .map(|k| {
+                let turn = std::f64::consts::TAU * f64::from(k) / 2049.0;
+                (100.0 * turn.cos(), width * turn.sin())
+            })
+            .collect(),
+        depth_feet,
+    };
+    let cuts = vec![
+        long(0.0, 100.0),
+        long(1.0, 0.0),
+        opening(0, [0.0, 0.0], [10.0, 10.0]),
+    ];
+    let (doc, _, not_cut) = build_gltf_reporting(&model(cuts), &GltfOptions::default());
+    assert!(triangles(&doc, 0) > BOX, "its real opening is cut");
+    assert_eq!(not_cut, 0);
+}
