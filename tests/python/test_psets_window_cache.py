@@ -18,9 +18,9 @@ WINDOW = ("IfcWindow", "IfcWindowType", "Pset_WindowCommon")
 PROXY = ("IfcBuildingElementProxy", "IfcBuildingElementProxyType", "Pset_BuildingElementProxyCommon")
 
 
-def write(path, values, kind=WINDOW, on_type=None, wall=True, own=False):
+def write(path, values, kind=WINDOW, on_type=None, wall=True, own=None):
     """An IFC4 file of one type's elements, tagged 1, 2, ..., with IsExternal `values`. A window fills
-    an opening of a wall that is external where `wall`. `own`: each one also shows the value as a Revit parameter."""
+    an opening of a wall that is external where `wall`. `own`: Revit's own parameter sets are shown, with the value among them where "value"."""
     entity, type_entity, pset_name = kind
     f = ifcopenshell.file(schema="IFC4")
     metre = f.create_entity("IfcSIUnit", UnitType="LENGTHUNIT", Name="METRE")
@@ -30,12 +30,13 @@ def write(path, values, kind=WINDOW, on_type=None, wall=True, own=False):
     def root(name, **fields):
         return f.create_entity(name, GlobalId=ifcopenshell.guid.new(), **fields)
 
-    def pset(name, value):
-        flag = f.create_entity("IfcPropertySingleValue", "IsExternal", None, f.create_entity("IfcBoolean", value))
+    def pset(name, value, prop="IsExternal"):
+        nominal = None if value is None else f.create_entity("IfcBoolean", value)
+        flag = f.create_entity("IfcPropertySingleValue", prop, None, nominal)
         return root("IfcPropertySet", Name=name, HasProperties=[flag])
 
-    def give(product, name, value):
-        root("IfcRelDefinesByProperties", RelatedObjects=[product], RelatingPropertyDefinition=pset(name, value))
+    def give(product, *args):
+        root("IfcRelDefinesByProperties", RelatedObjects=[product], RelatingPropertyDefinition=pset(*args))
 
     sets = None if on_type is None else [pset(pset_name, on_type)]
     element_type = root(type_entity, Name="T", Tag="100", HasPropertySets=sets)
@@ -43,10 +44,12 @@ def write(path, values, kind=WINDOW, on_type=None, wall=True, own=False):
     give(host, "Pset_WallCommon", wall)
     elements = []
     for tag, value in enumerate(values, 1):
-        element = root(entity, Tag=str(tag))
+        element = f.create_entity(entity, GlobalId=f"{tag:022}", Tag=str(tag))
         elements.append(element)
         give(element, pset_name, value)
         if own:
+            give(element, "Identity Data", True, "Mark")
+        if own == "value":
             give(element, "Other", value)
         if entity == "IfcWindow":
             opening = root("IfcOpeningElement")
@@ -72,12 +75,13 @@ def score(tmp_path, values, kind=WINDOW, **revit):
 @pytest.mark.parametrize(
     "case",
     [
-        dict(values=[True, False], own=True),
-        dict(values=[True, False], wall=False),
-        dict(values=[False, True]),
-        dict(values=[True, False], kind=PROXY),
+        dict(values=[True, False], own="value"),
+        dict(values=[True, False]),
+        dict(values=[True, False], own="shown", wall=False),
+        dict(values=[False, True], own="shown"),
+        dict(values=[True, False], own="shown", kind=PROXY),
     ],
-    ids=["own parameter", "host not external", "before the first external one", "proxy"],
+    ids=["own parameter", "Revit's sets not shown", "host not external", "before the first external one", "proxy"],
 )
 def test_a_false_the_cache_does_not_explain_is_scored(tmp_path, case):
     line, apart = score(tmp_path, **case)
@@ -85,7 +89,17 @@ def test_a_false_the_cache_does_not_explain_is_scored(tmp_path, case):
     assert not apart
 
 
-def test_a_false_the_cache_gives_is_counted_apart(tmp_path):
-    line, apart = score(tmp_path, [True, False, False])
+@pytest.mark.parametrize("beside", [False, True], ids=["in the export", "in the model's export with Revit's sets"])
+def test_a_false_the_cache_gives_is_counted_apart(tmp_path, beside):
+    values = [True, False, False]
+    if beside:
+        write(tmp_path / "revit.revit-sets.ifc", values, on_type=False, own="shown")
+    line, apart = score(tmp_path, values, own=None if beside else "shown")
     assert line == "1, equal 1, different 0, missing 0"
     assert apart
+
+
+def test_an_is_external_without_a_value_is_read(tmp_path):
+    line, apart = score(tmp_path, [True, None], wall=None)
+    assert "equal 1, different 1," in line
+    assert not apart

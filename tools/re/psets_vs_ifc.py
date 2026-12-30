@@ -281,19 +281,25 @@ HOSTED_SETS = (
 HOSTED_CACHE = {}
 
 
-def shows_own_is_external(product):
-    """Whether the export shows an IsExternal parameter of `product` itself, in one of the sets of
-    Revit parameters it can write beside the standard ones."""
+def with_revit_sets(path):
+    """Revit's export of the same model with its own parameter sets, `<model>.revit-sets.ifc` beside
+    `path` (tools/ci/fetch-r2025-models.sh), or None."""
+    beside = os.path.splitext(path)[0] + ".revit-sets.ifc"
+    return beside if os.path.isfile(beside) else None
+
+
+def has_no_own_is_external(product):
+    """Whether the export shows that `product` has no IsExternal parameter of its own: it writes
+    Revit's parameter sets on it, which Identity Data is always one of, and none holds one."""
+    sets = {}
     for rel in product.IsDefinedBy or ():
         pset = rel.RelatingPropertyDefinition if rel.is_a("IfcRelDefinesByProperties") else None
-        if pset is None or not pset.is_a("IfcPropertySet") or (pset.Name or "").startswith("Pset_"):
-            continue
-        if any((prop.Name or "").split(".")[-1] == "IsExternal" for prop in pset.HasProperties or ()):
-            return True
-    return False
+        if pset is not None and pset.is_a("IfcPropertySet") and not (pset.Name or "").startswith("Pset_"):
+            sets[pset.Name] = {(prop.Name or "").split(".")[-1] for prop in pset.HasProperties or ()}
+    return "Identity Data" in sets and not any("IsExternal" in names for names in sets.values())
 
 
-def hosted_cache_values(f, out):
+def hosted_cache_values(f, out, path):
     """The (object key, set, property) triples of `out` that are the exporter's type cache's
     IsExternal: false on a type's object while an element of the type is external, and on the
     elements of that type whose false the export itself shows to be the cache's.
@@ -301,11 +307,15 @@ def hosted_cache_values(f, out):
     An element's false beside an external one of its type is not enough: a parameter named
     IsExternal on the element comes before the cache and can say either. The element also has to
     come after the type's first external one (Revit writes them in the order it exports them),
-    fill an opening of an element that is external in the same export, and show no such parameter;
-    an export without Revit's own parameter sets cannot show one. A proxy fills no opening and
-    its host is not in the export, so its false is always scored."""
-    external = {key for (key, _, prop), value in out.items() if prop == "IsExternal" and value[1] is True}
+    fill an opening of an element that is external in the same export, and have no such parameter,
+    which only Revit's own parameter sets show, in this export or in `with_revit_sets(path)`.
+    Without them its false is scored. So is a proxy's always: it fills no opening, and its host
+    is not in the export."""
+    external = {key for (key, _, prop), value in out.items() if prop == "IsExternal" and value and value[1] is True}
     found = set()
+    beside = with_revit_sets(path)
+    exports = [f, ifcopenshell.open(beside)] if beside else [f]
+    no_parameter = {w.GlobalId for export in exports for w in export.by_type("IfcWindow") if has_no_own_is_external(w)}
     for entity, pset in HOSTED_SETS:
         of_type = collections.defaultdict(list)
         for product in f.by_type(entity):
@@ -327,7 +337,7 @@ def hosted_cache_values(f, out):
                     for fill in product.FillsVoids or ()
                     for cut in fill.RelatingOpeningElement.VoidsElements or ()
                 }
-                if key in false and step_id > first and hosts & external and not shows_own_is_external(product):
+                if key in false and step_id > first and hosts & external and product.GlobalId in no_parameter:
                     found.add((key, pset, "IsExternal"))
     return found
 
@@ -480,7 +490,7 @@ def properties(path):
         return any(not same(values[0], v) for v in values[1:])
 
     PIECES_DISAGREE[path] = {triple for triple, by_owner in pieces.items() if disagree(by_owner)}
-    HOSTED_CACHE[path] = hosted_cache_values(f, out)
+    HOSTED_CACHE[path] = hosted_cache_values(f, out, path)
     return out, objects, entities, ifc2x3, curtain_cache_values(f, out), export_file_values(f, out, entities)
 
 
@@ -552,7 +562,7 @@ def main(argv):
             # leaves out is missing, and one it has as false is equal.
             on_type = key.startswith("type:")
             mine = ours.get((key, pset, prop), "missing")
-            if (on_type and mine == "missing") or (not on_type and mine != "missing" and mine[1] is True):
+            if (on_type and mine == "missing") or (not on_type and mine not in (None, "missing") and mine[1] is True):
                 cache_defects[(pset, prop, "types" if on_type else "elements after the first of a type")] += 1
                 continue
         if pset.startswith("quantities:"):
