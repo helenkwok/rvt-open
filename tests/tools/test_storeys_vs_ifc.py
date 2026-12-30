@@ -63,3 +63,13 @@ def test_a_storey_with_neither_in_revit_stays_different(tmp_path):
     assert f"1 {DIFFERENT}" in lines
     assert "1 IfcWall | - | not in Revit's" in lines
     assert not any(BY_GUID in line for line in lines)
+
+
+def test_storeys_that_share_a_name_in_revit_stay_apart(tmp_path):
+    # Revit's file calls two storeys "Floor", and has walls 1 and 2 the other way round.
+    ours = [(LOW, "Level 1", ["1"]), (HIGH, "Level 2", ["2"]), (OTHER, "Level 3", ["3"])]
+    lines = score(tmp_path, ours, [(LOW, "Floor", ["2"]), (HIGH, "Floor", ["1"]), (OTHER, "Roof", ["3"])])
+    assert f"2 {DIFFERENT}" in lines
+    # The storey whose name there is its own is still matched.
+    assert f"1 {BY_GUID}, their names being others in Revit's export" in lines
+    assert f"1 {SAME}" in lines

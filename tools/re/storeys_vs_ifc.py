@@ -11,7 +11,8 @@ Containment in anything other than a storey (the building, a space) counts
 as no storey for rvt-open and as that container for Revit. Storeys are matched
 by name, and one of rvt-open's whose name Revit's file does not have by
 `GlobalId`: an export can name its storeys by another parameter than the
-Level's name.
+Level's name. One whose name there several of Revit's storeys share is not
+matched.
 
 With only the rvt-open file, it counts the elements left off a storey.
 
@@ -22,8 +23,8 @@ Usage:
 For the elements in a different storey from Revit's it also counts, by
 class, the `LevelBindSource` rvt-open wrote and how many storeys above (+)
 or below (-) Revit's it put them, both storeys ranked in Revit's own list by
-`Elevation`; an rvt-open storey that Revit's file has neither by name nor by
-`GlobalId` counts as `not in Revit's`. Counts only: no names or Tags.
+`Elevation`; an rvt-open storey matched neither by name nor by `GlobalId`
+counts as `not in Revit's`. Counts only: no names or Tags.
 
 `-v` prints the elements whose storeys differ. Revit writes some elements
 once per storey under one `Tag`: a multistory stair and its railings, and
@@ -47,13 +48,15 @@ def tag(entity):
 
 
 def renamed(ours, revit):
-    """The storeys of `ours` that `revit` has under another name: name -> its name there."""
+    """The storeys of `ours` that `revit` has under another name: name -> its name there.
+
+    A name that several storeys of `revit` share is not taken: it would make them one."""
     theirs = {storey.GlobalId: storey.Name for storey in revit.by_type("IfcBuildingStorey")}
-    names = set(theirs.values())
+    counts = collections.Counter(theirs.values())
     return {
         storey.Name: theirs[storey.GlobalId]
         for storey in ours.by_type("IfcBuildingStorey")
-        if storey.Name not in names and storey.GlobalId in theirs
+        if storey.Name not in counts and storey.GlobalId in theirs and counts[theirs[storey.GlobalId]] == 1
     }
 
 
