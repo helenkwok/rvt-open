@@ -1085,6 +1085,10 @@ pub(crate) fn openings_by_host(model: &IfcModel) -> (BTreeMap<usize, Openings>, 
         let Some((sketch, own_frame)) = sketch(model, index) else {
             continue;
         };
+        // One with no volume takes nothing and costs nothing, however long.
+        if !sketch.has_volume() {
+            continue;
+        }
         steps.start_body(*left);
         // Triangulating sets each point of the outline against the others.
         let points = sketch.outline.len() + sketch.holes.iter().map(Vec::len).sum::<usize>();
@@ -1105,12 +1109,8 @@ pub(crate) fn openings_by_host(model: &IfcModel) -> (BTreeMap<usize, Openings>, 
             let Some(prism) = prism else {
                 // An outline past the triangulation cap is refused, not
                 // empty: the host is drawn whole and counted. A hole is
-                // bridged to the outline by two more points. One with no
-                // volume takes nothing, however long.
-                return Some(
-                    points + 2 * sketch.holes.len() <= MAX_TRIANGULATED_POINTS
-                        || !sketch.has_volume(),
-                );
+                // bridged to the outline by two more points.
+                return Some(points + 2 * sketch.holes.len() <= MAX_TRIANGULATED_POINTS);
             };
             for known in prisms.iter() {
                 if known.same_as(&prism, &steps)? {
