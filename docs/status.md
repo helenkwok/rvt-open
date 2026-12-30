@@ -43,7 +43,7 @@ the browser tab, with no upload.
 | 2027 | yes on Autodesk's sample projects (previews and PartAtom not measured) | experimental: measured against the 2026 copies of the same sample projects |
 | 2015 to 2022 | yes (2015 on Autodesk's sample projects, previews and PartAtom not measured) | experimental: measured against the same sample projects saved by a later release, and one 2015 project against Revit 2015's own export |
 | 2008 to 2014 | yes, on local files only | experimental and outside the 1.0 range (2015 to 2027); 2011 to 2014 measured on one sample against its 2015 copy, 2008 to 2010 checked only for consistency within each file |
-| Families (`.rfa`) | yes | family metadata, OmniClass, and types and type parameters as the `PartAtom` stream lists them |
+| Families (`.rfa`) | yes | family metadata, OmniClass, and types and type parameters, as the `PartAtom` stream lists them and, on Revit 2015 to 2027, from the family's own records |
 | Templates (`.rte`, `.rft`) | the same container code; not measured | not measured |
 
 On Revit 2023 to 2027 files, and experimentally on 2015 to 2022 ones, `rvt-elements` and Python also list each
@@ -58,6 +58,15 @@ to 2027, whether or not it becomes something in an export: its ElementId,
 library as `elements::saved_elements_lossy` and `saved_elements_strict`, and in
 Python as `saved_elements()`. An element in a partition over the stream limit the
 file was opened with is counted in a warning.
+
+`rvt-info` lists a family's types and their parameter values from the family's
+own records (`family_type_records`), beside the text Revit wrote in `PartAtom`
+at save. On 14 public family files (Revit 2016 to
+2027) every type `PartAtom` lists is read and all 201 values the tests compare
+are equal at the precision it prints. Built-in parameters, which have no
+definition in the file, are not read, but for the Width and Height of a door or
+window type. Nothing is measured yet against Revit's export of a family placed
+in a project.
 
 A file of a release read experimentally says so: in the export diagnostics'
 `input.release_support`, as a warning, in `rvt-inspect`'s

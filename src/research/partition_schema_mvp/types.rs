@@ -65,33 +65,51 @@ pub(super) fn attach_ifc_export_overrides(
                     _ => None,
                 })
                 .and_then(|id| parameters.get(&id));
-            // An entity the exporter does not apply leaves the element on its
-            // category's entity, but its predefined type still applies when it
-            // is an enumerator of that entity: Revit 2027.1 writes the ceiling
-            // naming `IfcSlab` as `IfcCovering` `USERDEFINED`, its type's value.
-            let entity = own
-                .effective_export_as(of_type)
-                .filter(|entity| export_parameters_apply(&element.class, entity));
-            if let Some(entity) = entity {
-                element
-                    .fields
-                    .push((IFC_EXPORT_AS_FIELD.into(), InstanceField::String(entity)));
-                element.fields.push((
-                    IFC_EXPORT_RELEASE_FIELD.into(),
-                    InstanceField::Integer {
-                        value: i64::from(revit_version),
-                        signed: false,
-                        size: 4,
-                    },
-                ));
-            }
-            if let Some(predefined) = own.effective_predefined_type(of_type) {
-                element.fields.push((
-                    IFC_PREDEFINED_TYPE_FIELD.into(),
-                    InstanceField::String(predefined),
-                ));
-            }
+            push_export_override(
+                element,
+                revit_version,
+                own.effective_export_as(of_type),
+                own.effective_predefined_type(of_type),
+            );
         }
+    }
+}
+
+/// Give `element` the class and the predefined type that its export parameters
+/// set, keeping what it already has.
+///
+/// An entity the exporter does not apply leaves the element on its category's
+/// entity, but its predefined type still applies when it is an enumerator of
+/// that entity: Revit 2027.1 writes the ceiling naming `IfcSlab` as
+/// `IfcCovering` `USERDEFINED`, its type's value.
+pub(super) fn push_export_override(
+    element: &mut DecodedElement,
+    revit_version: u32,
+    entity: Option<String>,
+    predefined: Option<String>,
+) {
+    let held = |element: &DecodedElement, field: &str| {
+        element.fields.iter().any(|(name, _)| name == field)
+    };
+    let entity = entity.filter(|entity| export_parameters_apply(&element.class, entity));
+    if let Some(entity) = entity.filter(|_| !held(element, IFC_EXPORT_AS_FIELD)) {
+        element
+            .fields
+            .push((IFC_EXPORT_AS_FIELD.into(), InstanceField::String(entity)));
+        element.fields.push((
+            IFC_EXPORT_RELEASE_FIELD.into(),
+            InstanceField::Integer {
+                value: i64::from(revit_version),
+                signed: false,
+                size: 4,
+            },
+        ));
+    }
+    if let Some(predefined) = predefined.filter(|_| !held(element, IFC_PREDEFINED_TYPE_FIELD)) {
+        element.fields.push((
+            IFC_PREDEFINED_TYPE_FIELD.into(),
+            InstanceField::String(predefined),
+        ));
     }
 }
 
