@@ -8,7 +8,10 @@ An element's storey is the `IfcBuildingStorey` an
 whole (a curtain wall's panels and mullions, a stair's flights) takes its
 whole's storey. Elements are matched by `Tag`, the Revit ElementId.
 Containment in anything other than a storey (the building, a space) counts
-as no storey for rvt-open and as that container for Revit.
+as no storey for rvt-open and as that container for Revit. Storeys are matched
+by name, and one of rvt-open's whose name Revit's file does not have by
+`GlobalId`: an export can name its storeys by another parameter than the
+Level's name.
 
 With only the rvt-open file, it counts the elements left off a storey.
 
@@ -19,8 +22,8 @@ Usage:
 For the elements in a different storey from Revit's it also counts, by
 class, the `LevelBindSource` rvt-open wrote and how many storeys above (+)
 or below (-) Revit's it put them, both storeys ranked in Revit's own list by
-`Elevation`; an rvt-open storey whose name Revit's file does not have counts
-as `not in Revit's`. Counts only: no names or Tags.
+`Elevation`; an rvt-open storey that Revit's file has neither by name nor by
+`GlobalId` counts as `not in Revit's`. Counts only: no names or Tags.
 
 `-v` prints the elements whose storeys differ. Revit writes some elements
 once per storey under one `Tag`: a multistory stair and its railings, and
@@ -43,12 +46,27 @@ def tag(entity):
         return None
 
 
-def storeys_by_id(model):
-    """Each element's storey name by instance id, or `<type>` for another container."""
+def renamed(ours, revit):
+    """The storeys of `ours` that `revit` has under another name: name -> its name there."""
+    theirs = {storey.GlobalId: storey.Name for storey in revit.by_type("IfcBuildingStorey")}
+    names = set(theirs.values())
+    return {
+        storey.Name: theirs[storey.GlobalId]
+        for storey in ours.by_type("IfcBuildingStorey")
+        if storey.Name not in names and storey.GlobalId in theirs
+    }
+
+
+def storeys_by_id(model, names=None):
+    """Each element's storey name by instance id, or `<type>` for another container.
+
+    `names` gives the storeys that go by another name (`renamed`)."""
+    names = names or {}
     by_id = {}
     for rel in model.by_type("IfcRelContainedInSpatialStructure"):
         where = rel.RelatingStructure
         name = where.Name if where.is_a("IfcBuildingStorey") else f"<{where.is_a()}>"
+        name = names.get(name, name)
         for element in rel.RelatedElements:
             by_id[element.id()] = name
     for _ in range(3):
@@ -113,6 +131,10 @@ def main():
     if len(args) == 1:
         return
     revit_model = ifcopenshell.open(args[1])
+    by_guid = renamed(ours, revit_model)
+    if by_guid:
+        print(f"{len(by_guid)} storeys matched by GlobalId, their names being others in Revit's export")
+        our_storeys = storeys_by_id(ours, by_guid)
     theirs = storeys(revit_model, every=any_copy)
     copies = storeys(revit_model, every=True)
     their_ranks = storey_ranks(revit_model)
