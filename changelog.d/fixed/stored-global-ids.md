@@ -5,8 +5,8 @@
   Revit's. A copy keeps the value too, so the first element that holds it, by
   ElementId, has it, and the others keep their own; no GlobalId is given to
   two elements, nor one that the project, the site, the building, a storey, a
-  type, a roof's slab or a ramp's flight has. A type that would be given one
-  an element stores has another. On four BIM4LCA housing models 8 roofs had
+  type, a roof's slab or a ramp's flight has. A type, an opening or anything
+  else written that would be given one an element stores has another. On four BIM4LCA housing models 8 roofs had
   another GlobalId than in Revit's own export, and now none has. What rvt-open
   derives from such an element's GlobalId changes with it: a roof's slabs in
   IFC4 and IFCX, and in IFC4 its openings and those it cuts in a wall. Issues,

@@ -2524,7 +2524,19 @@ impl StepWriter<'_> {
         self.emit_line("DATA;");
         let seed = global_id_seed(model);
         let ns = guid_namespace(model);
-        let gid = |key: &[&str]| stable_guid(ns, seed, key);
+        // each building element's GlobalId, fixed from what the
+        // element is rather than where it lands in the file. Revit's own
+        // where the file yields it; otherwise the element's
+        // ElementId (its `Tag`) and which of the entities sharing that Tag
+        // it is — a slab's further pieces or a curtain wall's parts
+        // share their element's. An element with no Tag falls back to its
+        // entity type and name. Everything the element owns (its opening,
+        // property sets, material association) derives from this one.
+        let element_gids = building_element_global_ids(model);
+        // An element may store any GlobalId, also one the writer would give an
+        // opening, a relationship or a property set: those get another then.
+        let elements: HashSet<&str> = element_gids.iter().flatten().map(String::as_str).collect();
+        let gid = |key: &[&str]| apart_from_elements(model, &elements, stable_guid(ns, seed, key));
 
         // Required framework entities (buildingSMART minimum viable).
         let person = self.id();
@@ -3514,15 +3526,6 @@ impl StepWriter<'_> {
         // Where each element goes in the spatial structure: the one decision
         // the server's answers read as well (`placements`).
         let element_placements = placements(model);
-        // each building element's GlobalId, fixed from what the
-        // element is rather than where it lands in the file. Revit's own
-        // where the file yields it; otherwise the element's
-        // ElementId (its `Tag`) and which of the entities sharing that Tag
-        // it is — a slab's further pieces or a curtain wall's parts
-        // share their element's. An element with no Tag falls back to its
-        // entity type and name. Everything the element owns (its opening,
-        // property sets, material association) derives from this one.
-        let element_gids = building_element_global_ids(model);
         // the further pieces of an element of separate loops that are
         // written as items of its body: where the element and the piece are
         // both plain extrusions, or neither has geometry. Any other piece is
@@ -4391,9 +4394,13 @@ impl StepWriter<'_> {
             // `IfcOpeningElement:<number>:<host GlobalId>` (CLEANROOM.md
             // source 5): all four of the BIM4LCA office roof's.
             let opening_gid = match number {
-                Some(number) => crate::revit_global_ids::hashed_global_id(&format!(
-                    "IfcOpeningElement:{number}:{host_gid}"
-                )),
+                Some(number) => apart_from_elements(
+                    model,
+                    &elements,
+                    crate::revit_global_ids::hashed_global_id(&format!(
+                        "IfcOpeningElement:{number}:{host_gid}"
+                    )),
+                ),
                 None => {
                     let seen = void_counts.entry((*host, tag.clone())).or_insert(0);
                     *seen += 1;
@@ -4769,13 +4776,17 @@ impl StepWriter<'_> {
                 format!("IFCLOCALPLACEMENT(#{host_placement},#{opening_axis})"),
             );
             let host_gid = el_id_to_gid.get(host_el_id).copied().unwrap_or_default();
-            let opening_gid = wall_cut_opening_global_id(
+            let opening_gid = apart_from_elements(
                 model,
-                host_gid,
-                *number,
-                tag,
-                &cutters,
-                cutter_global_id.as_deref(),
+                &elements,
+                wall_cut_opening_global_id(
+                    model,
+                    host_gid,
+                    *number,
+                    tag,
+                    &cutters,
+                    cutter_global_id.as_deref(),
+                ),
             );
             let opening_id = self.id();
             self.emit_entity(
@@ -5764,7 +5775,7 @@ impl StepWriter<'_> {
                 grid,
                 format!(
                     "IFCGRID('{}',#{owner_hist},'Default Grid',$,$,#{placement},#{shape},({}),({}),$,$)",
-                    grid_global_id(model),
+                    grid_global_id(model, &elements),
                     u.join(","),
                     v.join(",")
                 ),
@@ -6316,6 +6327,20 @@ fn claim_global_id(
         n += 1;
     }
     id
+}
+
+/// `id`, or, where one of `elements`, the GlobalIds the building elements are
+/// written with, is the same, one generated from it that none of them is.
+pub(super) fn apart_from_elements(
+    model: &IfcModel,
+    elements: &HashSet<&str>,
+    id: String,
+) -> String {
+    if !elements.contains(id.as_str()) {
+        return id;
+    }
+    let mut used = elements.iter().map(|id| id.to_string()).collect();
+    claim_global_id(model, &mut used, &["apart-from-elements", &id])
 }
 
 /// Every type object of the model, in the order the STEP writer emits them:
@@ -6955,12 +6980,6 @@ pub(super) fn type_object_plan(
     out
 }
 
-/// The GlobalId of an entity Revit gives none: SHA-256 over a fixed
-/// namespace, the document's identity and `key` (the entity's role and the
-/// identities it derives from), as an RFC 9562 version-8 UUID in IFC's
-/// 22-character form. It depends on nothing about the entity's position in
-/// the file, so it survives changes elsewhere in the model, and the
-/// namespace keeps it apart from GlobalIds other tools derive.
 /// Each storey's GlobalId, by index into `model.building_storeys`: the Level's
 /// own where the file yields it, otherwise generated.
 pub(super) fn storey_global_ids(model: &IfcModel) -> Vec<String> {
@@ -6985,11 +7004,9 @@ pub(super) fn storey_global_ids(model: &IfcModel) -> Vec<String> {
 /// Revit's own where the file yields it, otherwise derived from the
 /// element's Tag and which of the entities sharing it this is. So too where
 /// Revit's is one the project, the site, the building or a storey is written
-/// with. Shared by the STEP and IFCX writers so both name an element alike.
+/// with. A derived one is one no other element has. Shared by the STEP and IFCX
+/// writers so both name an element alike.
 pub(super) fn building_element_global_ids(model: &IfcModel) -> Vec<Option<String>> {
-    let seed = global_id_seed(model);
-    let ns = guid_namespace(model);
-    let gid = |key: &[&str]| stable_guid(ns, seed, key);
     let mut element_gids: Vec<Option<String>> = vec![None; model.entities.len()];
     let mut element_counts: HashMap<(&str, &str, &str), usize> = HashMap::new();
     let spatial: std::collections::BTreeSet<String> = ["project", "site", "building"]
@@ -6997,6 +7014,9 @@ pub(super) fn building_element_global_ids(model: &IfcModel) -> Vec<Option<String
         .into_iter()
         .chain(storey_global_ids(model))
         .collect();
+    // An element may store the one another's would be derived as.
+    let mut used = spatial.clone();
+    used.extend(model.global_ids.elements.values().cloned());
     for (entity_idx, entity) in model.entities.iter().enumerate() {
         let super::entities::IfcEntity::BuildingElement {
             ifc_type,
@@ -7018,7 +7038,10 @@ pub(super) fn building_element_global_ids(model: &IfcModel) -> Vec<Option<String
             .get(&entity_idx)
             .filter(|own| !spatial.contains(*own))
             .cloned()
-            .unwrap_or_else(|| gid(&[key.0, key.1, key.2, &occurrence.to_string()]));
+            .unwrap_or_else(|| {
+                let key = [key.0, key.1, key.2, &occurrence.to_string()];
+                claim_global_id(model, &mut used, &key)
+            });
         *occurrence += 1;
         element_gids[entity_idx] = Some(element_gid);
     }
@@ -7078,11 +7101,13 @@ fn wall_cut_opening_global_id(
 
 /// The GlobalId the STEP writer gives the `IfcOpeningElement` of an opening
 /// entity, as it makes it below; `element_gids` are
-/// [`building_element_global_ids`] and `cutters` [`global_ids_by_tag`]. `None`
-/// for any other entity or a host with no GlobalId.
+/// [`building_element_global_ids`], `elements` the same as a set and `cutters`
+/// [`global_ids_by_tag`]. `None` for any other entity or a host with no
+/// GlobalId.
 pub(super) fn opening_global_id(
     model: &IfcModel,
     element_gids: &[Option<String>],
+    elements: &HashSet<&str>,
     cutters: &HashMap<&str, (bool, &str)>,
     entity: &super::entities::IfcEntity,
 ) -> Option<String> {
@@ -7095,7 +7120,7 @@ pub(super) fn opening_global_id(
         _ => return None,
     };
     let gid = |key: &[&str]| generated_global_id(model, key);
-    Some(match entity {
+    let id = match entity {
         IfcEntity::VoidOpening { tag, .. } => gid(&["void-opening", host, tag]),
         IfcEntity::HostedCutOpening { number, .. } => {
             crate::revit_global_ids::hashed_global_id(&format!("IfcOpeningElement:{number}:{host}"))
@@ -7115,7 +7140,8 @@ pub(super) fn opening_global_id(
             cutter_global_id.as_deref(),
         ),
         _ => return None,
-    })
+    };
+    Some(apart_from_elements(model, elements, id))
 }
 
 /// Where Revit's export places the `IfcSite` (site placement Shared): the
@@ -7133,8 +7159,8 @@ fn site_shared_offset(g: &crate::georeference::Georeference) -> [f64; 3] {
 }
 
 /// The GlobalId of the model's `IfcGrid` ([`super::grids::axes`]).
-pub(super) fn grid_global_id(model: &IfcModel) -> String {
-    generated_global_id(model, &["grid"])
+pub(super) fn grid_global_id(model: &IfcModel, elements: &HashSet<&str>) -> String {
+    apart_from_elements(model, elements, generated_global_id(model, &["grid"]))
 }
 
 /// The GlobalId the STEP writer gives a generated entity: `key` under the
@@ -7185,6 +7211,12 @@ pub(super) fn guid_namespace(model: &IfcModel) -> &str {
         .unwrap_or(super::DEFAULT_GUID_NAMESPACE)
 }
 
+/// The GlobalId of an entity Revit gives none: SHA-256 over a fixed
+/// namespace, the document's identity and `key` (the entity's role and the
+/// identities it derives from), as an RFC 9562 version-8 UUID in IFC's
+/// 22-character form. It depends on nothing about the entity's position in
+/// the file, so it survives changes elsewhere in the model, and the
+/// namespace keeps it apart from GlobalIds other tools derive.
 fn stable_guid(namespace: &str, document: &str, key: &[&str]) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();

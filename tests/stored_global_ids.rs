@@ -13,7 +13,7 @@
 //! models does.
 
 use rvt::RevitFile;
-use rvt::ifc::entities::{IfcEntity, Property, PropertySet, PropertyValue};
+use rvt::ifc::entities::{Extrusion, IfcEntity, Property, PropertySet, PropertyValue};
 use rvt::ifc::graph::{GraphOptions, IfcxGraph};
 use rvt::ifc::{
     IfcModel, RevitGlobalIds, RvtDocExporter, give_element_global_ids, step_writer, write_ifcx,
@@ -618,5 +618,179 @@ fn a_type_has_a_global_id_no_element_stores() {
             assert!(stored.iter().all(|(_, g)| *g != type_gid), "{entity}");
             stored.push((wall, type_gid));
         }
+    }
+}
+
+/// A model with each kind of opening, a grid, a room, a door and a storey, and
+/// the walls 50 and 51, which store the GlobalIds of `stored`.
+fn furnished(stored: &[&str]) -> IfcModel {
+    let outline = || vec![(0.0, 0.0), (3.0, 0.0), (3.0, 7.0), (0.0, 7.0)];
+    let mut door = element("IFCDOOR", 20);
+    if let IfcEntity::BuildingElement {
+        extrusion,
+        host_element_index,
+        property_set,
+        ..
+    } = &mut door
+    {
+        *extrusion = Some(Extrusion {
+            width_feet: 3.0,
+            depth_feet: 1.0,
+            height_feet: 7.0,
+            profile_override: None,
+        });
+        *host_element_index = Some(0);
+        *property_set = Some(PropertySet {
+            name: "Set".into(),
+            properties: vec![Property {
+                name: "Mark".into(),
+                value: PropertyValue::Text("1".into()),
+            }],
+        });
+    }
+    let entities = vec![
+        element("IFCWALL", 10),
+        door,
+        element("IFCSPACE", 30),
+        element("IFCWALL", 50),
+        element("IFCWALL", 51),
+        IfcEntity::VoidOpening {
+            host: 0,
+            tag: "40".into(),
+            name: "shaft".into(),
+            outline_feet: outline(),
+            depth_feet: 1.0,
+        },
+        IfcEntity::HostedCutOpening {
+            host: 0,
+            number: 1,
+            tag: "41".into(),
+            name: "hosted".into(),
+            outline_feet: outline(),
+            depth_feet: 1.0,
+        },
+        IfcEntity::WallProfileOpening {
+            host: 0,
+            tag: "42".into(),
+            name: "profile".into(),
+            outline_feet: outline(),
+            axis_turn_radians: 0.0,
+            plane_offset_feet: 0.0,
+            thickness_feet: 1.0,
+        },
+        IfcEntity::WallCutOpening {
+            host: 0,
+            number: 1,
+            tag: "43".into(),
+            name: "cut".into(),
+            cutter_global_id: Some(made("derived 43")),
+            reference_from: 0,
+            outline_feet: outline(),
+            axis_turn_radians: 0.0,
+            plane_offset_feet: 0.0,
+            thickness_feet: 1.0,
+            recess: false,
+            quantities: false,
+            source: None,
+        },
+    ];
+    let stored: Vec<(u32, &str)> = std::iter::zip(50.., stored.iter().copied()).collect();
+    let mut model = model_of(entities, RevitGlobalIds::default(), &stored);
+    model.building_storeys = vec![rvt::ifc::Storey {
+        name: "Level 1".into(),
+        elevation_feet: 0.0,
+    }];
+    model.opening_categories = (40..44).map(|id| (id, "Openings".to_string())).collect();
+    model.grids = [([0.0, 0.0], [9.0, 0.0]), ([0.0, 0.0], [0.0, 9.0])]
+        .into_iter()
+        .zip(60..)
+        .map(|((start, end), id)| rvt::ifc::grids::GridLine {
+            id,
+            name: id.to_string(),
+            start,
+            end,
+        })
+        .collect();
+    model
+}
+
+/// The entity and GlobalId of each line of the IFC4 file that has one.
+fn rooted(model: &IfcModel) -> Vec<(String, String)> {
+    let step = step_writer::write_step(model);
+    let of = |line: &str| {
+        let (entity, rest) = line.split_once('=')?.1.split_once("('")?;
+        let id = rest.get(..22).filter(|_| rest.get(22..24) == Some("',"))?;
+        ids::expand_ifc_guid(id)?;
+        Some((entity.to_string(), id.to_string()))
+    };
+    step.lines().filter_map(of).collect()
+}
+
+/// A wall stores the GlobalId an opening would have, and another the one it has
+/// in its place: the opening has a third, in the file and in the element table.
+#[test]
+fn an_opening_has_a_global_id_no_element_stores() {
+    let openings = |model: &IfcModel| -> Vec<String> {
+        assert_one_global_id_each(model);
+        let written = rooted(model).into_iter();
+        let written: Vec<String> = written
+            .filter(|(entity, _)| entity == "IFCOPENINGELEMENT")
+            .map(|(_, id)| id)
+            .collect();
+        // The door's opening comes first, and is not in the table.
+        let table: Vec<String> = rvt::ifc::element_table::element_rows(model, &[])
+            .into_iter()
+            .filter(|row| row.ifc_class == "IfcOpeningElement")
+            .filter_map(|row| row.global_id)
+            .collect();
+        assert_eq!(
+            written[1..].iter().collect::<BTreeSet<_>>(),
+            table.iter().collect::<BTreeSet<_>>()
+        );
+        written
+    };
+    let before = openings(&furnished(&[]));
+    assert_eq!(before.len(), 5);
+    for (index, first) in before.iter().enumerate() {
+        let second = &openings(&furnished(&[first]))[index];
+        assert_ne!(second, first);
+        let third = &openings(&furnished(&[first, second]))[index];
+        assert!(third != first && third != second);
+    }
+}
+
+/// So has everything else the writers give a GlobalId: a grid, a relationship,
+/// a property set.
+#[test]
+fn nothing_in_the_file_has_the_global_id_an_element_stores() {
+    let before = rooted(&furnished(&[]));
+    for kind in ["IFCGRID", "IFCRELVOIDSELEMENT", "IFCPROPERTYSET"] {
+        assert!(before.iter().any(|(entity, _)| entity == kind), "{kind}");
+    }
+    for (_, global_id) in &before {
+        let model = furnished(&[global_id]);
+        assert_one_global_id_each(&model);
+        let grid = rvt::ifc::element_table::element_rows(&model, &[])
+            .into_iter()
+            .find(|row| row.ifc_class == "IfcGrid")
+            .and_then(|row| row.global_id);
+        assert_eq!(grid, Some(written_as(&model, "IFCGRID")));
+    }
+}
+
+/// A wall whose own GlobalId a wall of a lower id stores has one the writer
+/// derives for it, and another where further walls store that one too.
+#[test]
+fn a_derived_element_global_id_is_one_no_element_stores() {
+    let own = made("derived 20");
+    let mut stored = vec![(10, own.clone())];
+    for wall in [30, 31, 32] {
+        let walls = [10, 20, 30, 31, 32].map(|id| element("IFCWALL", id));
+        let pairs: Vec<(u32, &str)> = stored.iter().map(|(id, g)| (*id, g.as_str())).collect();
+        let model = model_of(walls.into(), RevitGlobalIds::default(), &pairs);
+        assert_one_global_id_each(&model);
+        let written = step_writer::element_global_ids(&model)[1].clone().unwrap();
+        assert!(stored.iter().all(|(_, g)| *g != written));
+        stored.push((wall, written));
     }
 }
