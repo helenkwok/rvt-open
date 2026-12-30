@@ -5,8 +5,13 @@
 //! 445961 as `IFCCURTAINWALL` with no representation and aggregates its 2
 //! panels, 10 mullions and its panel door. Corpus-gated through
 //! `RVT_PROJECT_CORPUS_DIR`.
+//!
+//! The `NetSurfaceArea` of the mullions along the gables of Autodesk's
+//! `rac_advanced` sample counts both end faces, as saved by each release from
+//! 2024 to 2027 (`RVT_AUTODESK_SAMPLES_DIR`, `<release>/<name>.rvt`).
 
 use rvt::RevitFile;
+use rvt::convert::{ConvertOptions, export};
 use rvt::ifc::{RvtDocExporter, write_step};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -106,3 +111,100 @@ fn re1_curtain_wall_aggregates_its_panels_and_mullions() {
         ])
     );
 }
+
+/// The ten mullions of `rac_advanced` that slope along a gable and go on in a
+/// straight line at one end or both, each with the area in m² of the whole
+/// surface of its solid in Revit's own export of the 2024 save.
+const SLOPED_MULLIONS: [(&str, f64); 10] = [
+    ("183395", 0.181211),
+    ("183396", 0.579104),
+    ("183397", 0.181211),
+    ("184091", 0.837501),
+    ("184092", 0.474442),
+    ("184093", 0.378949),
+    ("184094", 0.742008),
+    ("197389", 0.579104),
+    ("197756", 0.464269),
+    ("197784", 0.464269),
+];
+
+/// Level and upright mullions of the same project that go on in a straight
+/// line, each with its area without the end faces that meet there: the whole
+/// surface of its solid in Revit's export is one end face (0.0075 m²) more, or
+/// two (147853, 147861).
+const STRAIGHT_MULLIONS: [(&str, f64); 6] = [
+    ("147852", 0.8711),
+    ("147853", 0.0964),
+    ("147854", 0.4615),
+    ("147855", 0.8711),
+    ("147859", 0.8711),
+    ("147861", 0.0964),
+];
+
+/// `Tag` -> `Qto_MemberBaseQuantities.NetSurfaceArea` of every member.
+fn member_areas(step: &str) -> BTreeMap<String, f64> {
+    use crate::is_external::{entities, list, split_args};
+    let ents = entities(step);
+    let mut out = BTreeMap::new();
+    for (entity, args) in ents.values() {
+        if entity != "IFCRELDEFINESBYPROPERTIES" {
+            continue;
+        }
+        let f = split_args(args);
+        let Some((_, set)) = list(&f[5]).first().and_then(|id| ents.get(id)) else {
+            continue;
+        };
+        let set = split_args(set);
+        if set.get(2).map(|name| name.trim()) != Some("'Qto_MemberBaseQuantities'") {
+            continue;
+        }
+        let area = list(&set[5]).iter().find_map(|id| {
+            let (entity, args) = ents.get(id)?;
+            let q = split_args(args);
+            (entity == "IFCQUANTITYAREA" && q[0].trim() == "'NetSurfaceArea'")
+                .then(|| q[3].trim().parse::<f64>().expect("area"))
+        });
+        for object in list(&f[4]) {
+            if let Some(area) = area {
+                let tag = split_args(&ents[&object].1)[7]
+                    .trim()
+                    .trim_matches('\'')
+                    .to_string();
+                out.insert(tag, area);
+            }
+        }
+    }
+    out
+}
+
+/// Where a curtain mullion goes on in a straight line, Revit leaves the two end
+/// faces that meet there out of its `NetSurfaceArea`, but not where it slopes.
+fn sloped_mullions_count_their_end_faces(k: usize, n: usize) {
+    let Some(dir) = std::env::var_os("RVT_AUTODESK_SAMPLES_DIR").map(PathBuf::from) else {
+        eprintln!("skipping: RVT_AUTODESK_SAMPLES_DIR is not set");
+        return;
+    };
+    for year in crate::shard(2024..=2027, k, n) {
+        let path = dir.join(format!("{year}/rac_advanced_sample_project.rvt"));
+        if !path.exists() {
+            eprintln!("skipping: {} absent", path.display());
+            continue;
+        }
+        let mut rf = RevitFile::open(&path).expect("open");
+        // The mullions' saved meshes: the box of one with a mitred end is longer.
+        let exported = export(&mut rf, &ConvertOptions::rvt_ifc_defaults()).expect("export");
+        let areas = member_areas(&write_step(&exported.model));
+        let wrong: Vec<_> = SLOPED_MULLIONS
+            .iter()
+            .chain(&STRAIGHT_MULLIONS)
+            .map(|(tag, revit)| (*tag, *revit, areas.get(*tag).copied()))
+            .filter(|(_, revit, ours)| ours.is_none_or(|ours| (ours - revit).abs() > 2e-6))
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "{year}: (mullion, Revit's m², ours): {wrong:?}"
+        );
+    }
+}
+
+split!(sloped_mullions_count_their_end_faces, sloped_mullions_count_their_end_faces, s0 0, s1 1, s2 2, s3 3);
